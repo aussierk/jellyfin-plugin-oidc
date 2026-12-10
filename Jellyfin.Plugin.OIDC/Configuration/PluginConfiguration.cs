@@ -73,8 +73,8 @@ public class PluginConfiguration : BasePluginConfiguration
     /// Optional smaller line under <see cref="LoginTitle"/>.
     public string LoginSubtitle { get; set; } = string.Empty;
 
-    /// Overrides the auto-detected host used to build the OIDC redirect_uri and backchannel
-    /// logout URL for every provider. Empty ⇒ auto-detected from the incoming request.
+    /// Overrides the auto-detected host used to build the OIDC redirect_uri, sign-in start links
+    /// and backchannel logout URL for every provider. Empty ⇒ auto-detected from the incoming request.
     public string ServerBaseUrl { get; set; } = string.Empty;
 
     /// <summary>

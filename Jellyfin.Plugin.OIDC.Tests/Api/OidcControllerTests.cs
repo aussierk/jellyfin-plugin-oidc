@@ -132,6 +132,23 @@ public class OidcControllerTests
     }
 
     [Fact]
+    public void GetProviders_ServerBaseUrlSet_StartUrlUsesIt()
+    {
+        // Start and callback must share a host, or the CSRF cookie set at Start is lost.
+        _fixture.SetConfiguration(new PluginConfiguration
+        {
+            ServerBaseUrl = "https://custom.server",
+            Providers = [new OidcProviderConfig { ProviderId = "keycloak", Enabled = true }]
+        });
+
+        var ok = Assert.IsType<OkObjectResult>(MakeController().GetProviders());
+
+        Assert.Contains(
+            "https://custom.server/sso/OIDC/Start/keycloak",
+            System.Text.Json.JsonSerializer.Serialize(ok.Value));
+    }
+
+    [Fact]
     public void GetProviders_PathBaseSet_StartUrlIncludesPathBase()
     {
         // Jellyfin running under a reverse-proxy base path (Networking > Base URL).
@@ -850,6 +867,114 @@ public class OidcControllerTests
         Assert.Equal(["a", "b"], values);
     }
 
+    // ── CSRF cookie path ───────────────────────────────────────────────────────
+
+    [Theory]
+    [InlineData("https://jellyfin.test/sso/OIDC/Callback/kc", "", "/sso/OIDC")]
+    [InlineData("https://jellyfin.test/jellyfin/sso/OIDC/Callback/kc", "/jellyfin", "/jellyfin/sso/OIDC")]
+    // Prefix-stripping proxy: the server sees no base path, the browser does.
+    [InlineData("https://jellyfin.test/media/sso/OIDC/Callback/kc", "", "/media/sso/OIDC")]
+    // Redirect URI lacks the base path Jellyfin will redirect onto.
+    [InlineData("https://jellyfin.test/sso/OIDC/Callback/kc", "/jellyfin", "/")]
+    [InlineData("not a url", "", "/")]
+    public void BuildCsrfCookiePath_FollowsTheCallbackPath(string redirectUri, string pathBase, string expected)
+    {
+        var controller = MakeController();
+        controller.HttpContext.Request.PathBase = new PathString(pathBase);
+
+        var method = typeof(OidcController).GetMethod("BuildCsrfCookiePath", BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+        Assert.Equal(expected, (string)method.Invoke(controller, [redirectUri])!);
+    }
+
+    [Fact]
+    public void GetProviders_SmartApiUrlAlreadyHasPathBase_DoesNotDoubleIt()
+    {
+        _fixture.SetConfiguration(new PluginConfiguration
+        {
+            Providers = [new OidcProviderConfig { ProviderId = "keycloak", DisplayName = "Keycloak", Enabled = true }]
+        });
+        var appHost = Substitute.For<IServerApplicationHost>();
+        appHost.GetSmartApiUrl(Arg.Any<HttpRequest>()).Returns("https://jellyfin.local/jellyfin");
+        var controller = MakeController(appHost);
+        controller.HttpContext.Request.PathBase = new PathString("/jellyfin");
+
+        var ok = Assert.IsType<OkObjectResult>(controller.GetProviders());
+        var json = System.Text.Json.JsonSerializer.Serialize(ok.Value);
+
+        Assert.Contains("https://jellyfin.local/jellyfin/sso/OIDC/Start/keycloak", json);
+    }
+
+    [Fact]
+    public void GetProviders_HostNamedLikeThePathBase_StillAppendsIt()
+    {
+        _fixture.SetConfiguration(new PluginConfiguration
+        {
+            Providers = [new OidcProviderConfig { ProviderId = "keycloak", DisplayName = "Keycloak", Enabled = true }]
+        });
+        var appHost = Substitute.For<IServerApplicationHost>();
+        appHost.GetSmartApiUrl(Arg.Any<HttpRequest>()).Returns("http://jellyfin");
+        var controller = MakeController(appHost);
+        controller.HttpContext.Request.PathBase = new PathString("/jellyfin");
+
+        var ok = Assert.IsType<OkObjectResult>(controller.GetProviders());
+
+        Assert.Contains("http://jellyfin/jellyfin/sso/OIDC/Start/keycloak", System.Text.Json.JsonSerializer.Serialize(ok.Value));
+    }
+
+    [Theory]
+    [InlineData("media.example.com")]
+    [InlineData("media.example.com:8096")]
+    public void GetProviders_PublishedUrlWithoutAScheme_UsesTheRequestAddress(string published)
+    {
+        _fixture.SetConfiguration(new PluginConfiguration
+        {
+            Providers = [new OidcProviderConfig { ProviderId = "keycloak", DisplayName = "Keycloak", Enabled = true }]
+        });
+        var appHost = Substitute.For<IServerApplicationHost>();
+        appHost.GetSmartApiUrl(Arg.Any<HttpRequest>()).Returns(published);
+        var controller = MakeController(appHost);
+        controller.HttpContext.Request.Scheme = "https";
+        controller.HttpContext.Request.Host = new HostString("jellyfin.test");
+
+        var ok = Assert.IsType<OkObjectResult>(controller.GetProviders());
+
+        Assert.Contains("https://jellyfin.test/sso/OIDC/Start/keycloak", System.Text.Json.JsonSerializer.Serialize(ok.Value));
+    }
+
+    [Theory]
+    [InlineData("media.example.com", "", "", "https://jellyfin.test")]
+    [InlineData("media.example.com:8096", "", "", "https://jellyfin.test")]
+    [InlineData("192.168.1.5:8096", "", "", "https://jellyfin.test")]
+    [InlineData("media.example.com", "", "/jellyfin", "https://jellyfin.test/jellyfin")]
+    // A scheme-less override gives way to Jellyfin's own address.
+    [InlineData("https://published.test", "media.example.com:8096", "", "https://published.test")]
+    public async Task Start_AddressWithoutAScheme_StillSendsAnHttpRedirectUri(
+        string published, string serverBaseUrl, string pathBase, string expectedBase)
+    {
+        const string authority = "https://203.0.113.10";
+        _fixture.SetConfiguration(new PluginConfiguration
+        {
+            ServerBaseUrl = serverBaseUrl,
+            Providers =
+            [
+                new OidcProviderConfig { ProviderId = "keycloak", Authority = authority, ClientId = "client", Enabled = true }
+            ]
+        });
+        var appHost = Substitute.For<IServerApplicationHost>();
+        appHost.GetSmartApiUrl(Arg.Any<HttpRequest>()).Returns(published);
+        var controller = MakeController(
+            appHost, httpHandler: new MockHttpMessageHandler(HttpStatusCode.OK, OidcTestTokens.DiscoveryJson(authority)));
+        controller.HttpContext.Request.Scheme = "https";
+        controller.HttpContext.Request.Host = new HostString("jellyfin.test");
+        controller.HttpContext.Request.PathBase = new PathString(pathBase);
+
+        var redirect = Assert.IsType<RedirectResult>(await controller.Start("keycloak"));
+
+        Assert.Contains(
+            "redirect_uri=" + Uri.EscapeDataString(expectedBase + "/sso/OIDC/Callback/keycloak"), redirect.Url);
+    }
+
     // ── BuildCsrfCookieName ────────────────────────────────────────────────────
 
     private static readonly MethodInfo _buildCsrfCookieName =
@@ -976,6 +1101,48 @@ public class OidcControllerTests
         var result = (string)_buildRedirectUri.Invoke(controller, [provider])!;
 
         Assert.Equal("https://auto.detected/sso/OIDC/Callback/kc", result);
+    }
+
+    // The three outputs derived from the public address, side by side: redirect URI, provider start
+    // URL, and login-button href. A published address without the base path gets it on the start URL
+    // but not on the redirect URI (row 2); the table pins that as it is.
+    [Theory]
+    [InlineData("", "https://jellyfin.test", "", "https://jellyfin.test/sso/OIDC/Callback/kc", "https://jellyfin.test/sso/OIDC/Start/kc", "/sso/OIDC/Start/kc")]
+    [InlineData("", "https://jellyfin.test", "/jellyfin", "https://jellyfin.test/sso/OIDC/Callback/kc", "https://jellyfin.test/jellyfin/sso/OIDC/Start/kc", "/jellyfin/sso/OIDC/Start/kc")]
+    [InlineData("", "https://jellyfin.test/jellyfin", "/jellyfin", "https://jellyfin.test/jellyfin/sso/OIDC/Callback/kc", "https://jellyfin.test/jellyfin/sso/OIDC/Start/kc", "/jellyfin/sso/OIDC/Start/kc")]
+    [InlineData("", "https://jellyfin.test/", "", "https://jellyfin.test/sso/OIDC/Callback/kc", "https://jellyfin.test/sso/OIDC/Start/kc", "/sso/OIDC/Start/kc")]
+    [InlineData("", "http://jellyfin", "/jellyfin", "http://jellyfin/sso/OIDC/Callback/kc", "http://jellyfin/jellyfin/sso/OIDC/Start/kc", "/jellyfin/sso/OIDC/Start/kc")]
+    [InlineData("", "media.example.com", "/jellyfin", "https://jellyfin.test/jellyfin/sso/OIDC/Callback/kc", "https://jellyfin.test/jellyfin/sso/OIDC/Start/kc", "/jellyfin/sso/OIDC/Start/kc")]
+    [InlineData("https://custom.server", "https://jellyfin.test", "/jellyfin", "https://custom.server/sso/OIDC/Callback/kc", "https://custom.server/sso/OIDC/Start/kc", "/sso/OIDC/Start/kc")]
+    [InlineData("https://custom.server/media/", "https://jellyfin.test", "/jellyfin", "https://custom.server/media/sso/OIDC/Callback/kc", "https://custom.server/media/sso/OIDC/Start/kc", "/media/sso/OIDC/Start/kc")]
+    [InlineData("not a url", "https://jellyfin.test/jellyfin", "/jellyfin", "https://jellyfin.test/jellyfin/sso/OIDC/Callback/kc", "https://jellyfin.test/jellyfin/sso/OIDC/Start/kc", "/jellyfin/sso/OIDC/Start/kc")]
+    [InlineData("media.example.com:8096", "https://published.test", "", "https://published.test/sso/OIDC/Callback/kc", "https://published.test/sso/OIDC/Start/kc", "/sso/OIDC/Start/kc")]
+    public void PublicAddress_RedirectUriStartUrlAndButtonHref_AreDerivedAsPinned(
+        string serverBaseUrl, string published, string pathBase, string redirectUri, string startUrl, string buttonHref)
+    {
+        _fixture.SetConfiguration(new PluginConfiguration
+        {
+            ServerBaseUrl = serverBaseUrl,
+            Providers = [new OidcProviderConfig { ProviderId = "kc", DisplayName = "KC", Enabled = true }]
+        });
+        var appHost = Substitute.For<IServerApplicationHost>();
+        appHost.GetSmartApiUrl(Arg.Any<HttpRequest>()).Returns(published);
+        var controller = MakeController(appHost);
+        controller.HttpContext.Request.Scheme = "https";
+        controller.HttpContext.Request.Host = new HostString("jellyfin.test");
+        controller.HttpContext.Request.PathBase = new PathString(pathBase);
+        var button = new LoginButtonController(Substitute.For<IQuickConnect>())
+        {
+            ControllerContext = new ControllerContext { HttpContext = controller.HttpContext }
+        };
+
+        var redirect = (string)_buildRedirectUri.Invoke(controller, [new OidcProviderConfig { ProviderId = "kc" }])!;
+        var start = System.Text.Json.JsonSerializer.Serialize(((OkObjectResult)controller.GetProviders()).Value);
+        var html = ((dynamic)((OkObjectResult)button.GetLoginButtonSnippet()).Value!).Html as string;
+
+        Assert.Equal(redirectUri, redirect);
+        Assert.Contains($"\"StartUrl\":\"{startUrl}\"", start);
+        Assert.Contains($"href=\"{buttonHref}\"", html);
     }
 
     // ── BuildCallbackHtml ──────────────────────────────────────────────────────
@@ -1441,4 +1608,21 @@ public class OidcControllerTests
         Assert.Equal(500, Assert.IsType<ObjectResult>(result).StatusCode);
         Assert.NotNull(stateManager.PeekAuthorizedSession(token!));
     }
+
+    [Fact]
+    public void GetProviders_ServerBaseUrlWithoutTheBasePath_IsUsedAsGiven()
+    {
+        _fixture.SetConfiguration(new PluginConfiguration
+        {
+            ServerBaseUrl = "https://custom.server",
+            Providers = [new OidcProviderConfig { ProviderId = "keycloak", DisplayName = "Keycloak", Enabled = true }]
+        });
+        var controller = MakeController();
+        controller.HttpContext.Request.PathBase = new PathString("/jellyfin");
+
+        var ok = Assert.IsType<OkObjectResult>(controller.GetProviders());
+
+        Assert.Contains("https://custom.server/sso/OIDC/Start/keycloak", System.Text.Json.JsonSerializer.Serialize(ok.Value));
+    }
+
 }

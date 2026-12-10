@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using Jellyfin.Plugin.OIDC.Services;
 using MediaBrowser.Controller.QuickConnect;
@@ -13,9 +14,7 @@ public class LoginButtonController : ControllerBase
 
     public LoginButtonController(IQuickConnect quickConnect) => _quickConnect = quickConnect;
 
-    // Jellyfin may run under a base path (Networking > Base URL); include it so generated
-    // links keep working under a prefixed deployment. Empty PathBase yields root-relative links.
-    private string BasePath => Request.PathBase.HasValue ? Request.PathBase.Value : string.Empty;
+    private string BasePath => PublicAddress.BasePath(OidcPlugin.CurrentConfig.ServerBaseUrl, Request.PathBase);
 
     private static System.Collections.Generic.List<Configuration.OidcProviderConfig> EnabledProviders()
         => OidcPlugin.CurrentConfig.EnabledProviders.ToList();

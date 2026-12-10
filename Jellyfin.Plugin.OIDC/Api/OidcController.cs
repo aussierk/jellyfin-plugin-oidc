@@ -134,7 +134,7 @@ public class OidcController : ControllerBase
                 HttpOnly = true,
                 Secure = Request.IsHttps,
                 SameSite = SameSiteMode.Lax,
-                Path = "/sso/OIDC",
+                Path = BuildCsrfCookiePath(redirectUri),
                 MaxAge = StateManager.StateExpiry
             });
 
@@ -173,7 +173,7 @@ public class OidcController : ControllerBase
 
         var csrfCookieName = BuildCsrfCookieName(state);
         Request.Cookies.TryGetValue(csrfCookieName, out var csrfCookie);
-        Response.Cookies.Delete(csrfCookieName, new CookieOptions { Path = "/sso/OIDC" });
+        Response.Cookies.Delete(csrfCookieName, new CookieOptions { Path = BuildCsrfCookiePath(oidcState.RedirectUri) });
 
         if (!VerifyCsrfToken(csrfCookie, oidcState.CsrfToken))
         {
@@ -566,8 +566,12 @@ public class OidcController : ControllerBase
     {
         var config = OidcPlugin.CurrentConfig;
 
-        // GetSmartApiUrl omits a reverse-proxy base path (Networking > Base URL), so append it.
-        var baseUrl = _appHost.GetSmartApiUrl(Request).TrimEnd('/') + Request.PathBase;
+        // An override is the public address as it stands; a detected one may lack the base path.
+        var baseUrl = PublicBaseUrl();
+        if (PublicAddress.Override(config.ServerBaseUrl) == null)
+        {
+            baseUrl = PublicAddress.WithPathBase(baseUrl, Request.PathBase);
+        }
         var providers = config.EnabledProviders
             .Select(p => new
             {
@@ -637,21 +641,37 @@ public class OidcController : ControllerBase
     }
 
     private string BuildRedirectUri(OidcProviderConfig provider)
+        => CombineRoute(PublicBaseUrl(), $"sso/OIDC/Callback/{provider.ProviderId}");
+
+    /// The address browsers reach this server at: the ServerBaseUrl override, else Jellyfin's own,
+    /// else the request's. Always http(s).
+    private string PublicBaseUrl()
     {
         var serverBaseUrl = OidcPlugin.CurrentConfig.ServerBaseUrl;
-        var overrideOk = !string.IsNullOrWhiteSpace(serverBaseUrl)
-            && Uri.TryCreate(serverBaseUrl, UriKind.Absolute, out _);
-        if (!overrideOk && !string.IsNullOrWhiteSpace(serverBaseUrl))
+        if (!string.IsNullOrWhiteSpace(serverBaseUrl))
         {
+            if (PublicAddress.Override(serverBaseUrl) is { } overridden)
+            {
+                return overridden;
+            }
+
             _logger.LogWarning(
-                "OIDC: ServerBaseUrl '{ServerBaseUrl}' is not an absolute URL; "
-                + "falling back to the auto-detected server address for redirect_uri.",
+                "OIDC: ServerBaseUrl '{ServerBaseUrl}' is not an http(s) URL; "
+                + "falling back to the auto-detected server address.",
                 serverBaseUrl);
         }
 
-        var baseUrl = overrideOk ? serverBaseUrl : _appHost.GetSmartApiUrl(Request);
+        var detected = _appHost.GetSmartApiUrl(Request);
+        if (AuthorityGuard.TryParseHttpUrl(detected, out _))
+        {
+            return detected;
+        }
 
-        return CombineRoute(baseUrl, $"sso/OIDC/Callback/{provider.ProviderId}");
+        // Jellyfin passes JELLYFIN_PublishedServerUrl through as typed, so it can lack a scheme.
+        _logger.LogWarning(
+            "OIDC: the published server URL '{PublishedUrl}' is not an http(s) URL; using the request's address.",
+            detected);
+        return $"{Request.Scheme}://{Request.Host}{Request.PathBase.ToUriComponent()}";
     }
 
     /// <summary>
@@ -703,6 +723,21 @@ public class OidcController : ControllerBase
     }
 
     private static string BuildCsrfCookieName(string stateKey) => $"oidc_csrf.{stateKey}";
+
+    /// Scopes the cookie to the callback path; "/" if the redirect URI lacks the base path.
+    private string BuildCsrfCookiePath(string redirectUri)
+    {
+        if (!Uri.TryCreate(redirectUri, UriKind.Absolute, out var uri))
+        {
+            return "/";
+        }
+
+        var marker = uri.AbsolutePath.LastIndexOf("/sso/OIDC/", StringComparison.OrdinalIgnoreCase);
+        var pathBase = Request.PathBase.ToUriComponent().TrimEnd('/');
+        return marker >= 0 && uri.AbsolutePath.StartsWith(pathBase + "/", StringComparison.OrdinalIgnoreCase)
+            ? uri.AbsolutePath[..(marker + "/sso/OIDC".Length)]
+            : "/";
+    }
 
     private static bool VerifyCsrfToken(string? cookieValue, string expectedToken) =>
         !string.IsNullOrEmpty(cookieValue) &&
