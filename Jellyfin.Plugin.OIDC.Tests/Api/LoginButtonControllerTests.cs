@@ -226,4 +226,21 @@ public class LoginButtonControllerTests
 
         Assert.Contains("href=\"/sso/OIDC/Start/keycloak\"", html);
     }
+
+    [Theory]
+    [InlineData("https://custom.server", "/sso/OIDC/Start/keycloak")]
+    [InlineData("https://custom.server/media/", "/media/sso/OIDC/Start/keycloak")]
+    [InlineData("not a url", "/jellyfin/sso/OIDC/Start/keycloak")]
+    public void GetLoginButtonSnippet_ServerBaseUrl_SetsTheHrefPath(string serverBaseUrl, string href)
+    {
+        _fixture.SetConfiguration(new PluginConfiguration
+        {
+            ServerBaseUrl = serverBaseUrl,
+            Providers = [new OidcProviderConfig { ProviderId = "keycloak", DisplayName = "Keycloak", Enabled = true }]
+        });
+        var controller = MakeController();
+        controller.HttpContext.Request.PathBase = new PathString("/jellyfin");
+
+        Assert.Contains($"href=\"{href}\"", SnippetHtml(controller.GetLoginButtonSnippet()));
+    }
 }

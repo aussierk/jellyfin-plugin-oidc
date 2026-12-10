@@ -318,8 +318,12 @@ the URL), pick one of these:
 
 - **Recommended:** set **Published Server URL** in Jellyfin → Networking and/or add your
   proxy to **Known proxies** so Jellyfin trusts the forwarded host.
-- **Or:** set the per-provider **Server Base URL** field to the exact origin your IdP has
-  registered (e.g. `https://jellyfin.example.com`). It overrides auto-detection.
+- **Or:** set the **Server Base URL** field (General tab) to the exact origin your IdP has
+  registered (e.g. `https://jellyfin.example.com`), including the base URL path if your proxy
+  keeps it. It overrides auto-detection.
+
+If Jellyfin has a **Base URL** and the published server URL omits it, the `redirect_uri` omits it
+too. Include it in the published URL, or set **Server Base URL**, unless your proxy adds it.
 
 The path is always appended as `/sso/OIDC/Callback/{providerId}`, so make sure the IdP's
 allowed redirect URI matches that suffix.

@@ -60,6 +60,15 @@ public static class AuthorityGuard
         return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
     }
 
+    internal static bool IsHttp(Uri uri) => uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps;
+
+    // "host:port" parses as an absolute URI with the host as its scheme, so check the scheme too.
+    internal static bool TryParseHttpUrl(string? url, out Uri uri)
+    {
+        uri = null!;
+        return Uri.TryCreate(url, UriKind.Absolute, out var parsed) && IsHttp(uri = parsed);
+    }
+
     private static async Task<(string? BlockReason, IPAddress[] Addresses)> ResolveAndCheckAsync(
         string authority,
         bool allowLoopback,
@@ -71,7 +80,7 @@ public static class AuthorityGuard
             return ("URL is not a valid absolute URI.", Array.Empty<IPAddress>());
         }
 
-        if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+        if (!IsHttp(uri))
         {
             return ($"URL scheme '{uri.Scheme}' is not supported - use http or https.", Array.Empty<IPAddress>());
         }
