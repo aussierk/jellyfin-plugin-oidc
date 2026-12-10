@@ -259,28 +259,9 @@ public sealed class OidcProtocolService
         }).ConfigureAwait(false);
     }
 
-    /// <summary>
-    /// Fetches and parses the provider's JWKS, through the same SSRF guard as discovery.
-    /// Returns null and logs on a block or fetch error; each caller maps that to its own 502.
-    /// </summary>
-    public async Task<IList<SecurityKey>?> ResolveSigningKeysAsync(
-        DiscoveryDocumentResponse disco, OidcProviderConfig provider, string providerId)
-    {
-        using var http = await CreateGuardedEndpointClientAsync(disco.JwksUri, provider, providerId, "JWKS").ConfigureAwait(false);
-        if (http == null)
-        {
-            return null;
-        }
-
-        var keysResponse = await http.GetJsonWebKeySetAsync(disco.JwksUri).ConfigureAwait(false);
-        if (keysResponse.IsError)
-        {
-            _logger.LogError("JWKS fetch failed for {Provider}: {Error}", providerId, keysResponse.Error);
-            return null;
-        }
-
-        return new JsonWebKeySet(keysResponse.Raw).GetSigningKeys();
-    }
+    /// The keys discovery already fetched from jwks_uri, or null if it returned none.
+    public static IList<SecurityKey>? SigningKeys(DiscoveryDocumentResponse disco)
+        => disco.KeySet?.RawData is { Length: > 0 } raw ? new JsonWebKeySet(raw).GetSigningKeys() : null;
 
     /// <summary>
     /// Calls the provider's userinfo endpoint with <paramref name="accessToken"/>. Never throws:
