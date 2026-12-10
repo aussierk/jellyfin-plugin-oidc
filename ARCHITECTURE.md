@@ -78,8 +78,8 @@ Jellyfin.Plugin.OIDC/
     ProviderButtonAssets.cs       # Sanitizes provider button colour / icon (shared by the snippet + GetProviders)
     KnownProviderIcons.cs         # Bundled provider glyphs
     ProfileImageService.cs        # Avatar sync from the picture claim
-    AuthorityGuard.cs             # SSRF classification + DNS-rebinding pinned HttpClient
-    GuardedHttpClientFactory.cs  # One entry point for every outbound IdP call - runs AuthorityGuard, returns a pinned client or a block reason
+    AuthorityGuard.cs             # SSRF classification of outbound URLs
+    GuardedHttpClientFactory.cs  # One entry point for every outbound IdP call - checks every request with AuthorityGuard and dials the checked address
     RateLimitAttribute.cs        # Per-IP rate limiting for auth endpoints (`[RateLimit]` action filter)
     OidcSessionEndedConsumer.cs   # Prunes back-channel-logout tracking on session end
     OidcUserDeletedConsumer.cs    # Prunes the identity map when a Jellyfin user is deleted

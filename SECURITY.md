@@ -23,6 +23,17 @@ with significant hardening. None of the items below are present upstream.
 | Account orphaned by a rename | Identity keyed on the mutable username | Identity keyed on the OIDC `sub`; legacy rows self-heal on next login |
 | Verified-email account linking | n/a | Off by default; when on, only accepts a login from a per-provider **Trusted for email-based account linking** source, never binds an administrator by email or username, and never repoints an account onto a different Jellyfin user - see [Account matching](CONFIGURATION.md#account-matching-and-linking) |
 
+## Outbound proxies
+
+Requests to the identity provider honour the server's `http_proxy`, `https_proxy` and
+`no_proxy` environment variables; with those unset, a Windows or macOS system proxy applies.
+The address checks still run first, on every request, so even behind a proxy the
+Jellyfin server itself must be able to resolve every hostname it contacts, including those named
+in the provider's discovery document. Hosts sent directly because of `no_proxy` are connected at the
+checked address. A proxy does its own name resolution, so **address pinning (DNS-rebinding
+protection) does not apply to proxied requests**. Add the provider's host to `no_proxy` if it is
+reachable directly and you want the pin.
+
 ## Avoiding admin lockout
 
 > **Keep at least one local Jellyfin admin account with password authentication.** This is

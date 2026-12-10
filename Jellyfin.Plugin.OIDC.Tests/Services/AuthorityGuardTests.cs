@@ -297,26 +297,4 @@ public class AuthorityGuardTests
     [InlineData("127.0.0.1")]
     public void IsUnspecified_RoutableOrLoopback_ReturnsFalse(string ip)
         => Assert.False(AuthorityGuard.IsUnspecified(IPAddress.Parse(ip)));
-
-    // ── CreatePinnedHttpClient ────────────────────────────────────────────────────
-
-    [Fact]
-    public void CreatePinnedHttpClient_ReturnsUsableHttpClient()
-    {
-        // Socket-level pinning needs a real network peer; this only checks the factory shape.
-        using var client1 = AuthorityGuard.CreatePinnedHttpClient(IPAddress.Parse("8.8.8.8"));
-        using var client2 = AuthorityGuard.CreatePinnedHttpClient(IPAddress.Parse("8.8.8.8"));
-
-        Assert.NotNull(client1);
-        Assert.NotSame(client1, client2);
-    }
-
-    [Fact]
-    public void CreatePinnedHttpClient_AllowAutoRedirectFalse_ReturnsUsableHttpClient()
-    {
-        // Not reflecting into BCL internals to assert the flag directly (fragile across .NET versions).
-        using var client = AuthorityGuard.CreatePinnedHttpClient(IPAddress.Parse("8.8.8.8"), allowAutoRedirect: false);
-
-        Assert.NotNull(client);
-    }
 }

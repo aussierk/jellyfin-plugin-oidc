@@ -401,9 +401,10 @@ public class OidcController : ControllerBase
             return StatusCode(502, new { error = "server_error" });
         }
 
-        var signingKeys = await _protocol.ResolveSigningKeysAsync(disco, provider, providerId).ConfigureAwait(false);
+        var signingKeys = OidcProtocolService.SigningKeys(disco);
         if (signingKeys == null)
         {
+            _logger.LogError("OIDC: no signing keys for provider {Provider}; check its discovery document's jwks_uri", providerId);
             return StatusCode(502, new { error = "server_error" });
         }
 
