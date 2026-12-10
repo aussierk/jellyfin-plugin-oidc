@@ -56,7 +56,7 @@ public class ProfileImageService
         }
 
         if (!Uri.TryCreate(pictureUrl, UriKind.Absolute, out var uri)
-            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            || !AuthorityGuard.IsHttp(uri))
         {
             _logger.LogWarning("Rejected profile image URL with disallowed scheme: {Url}", pictureUrl);
             return;
