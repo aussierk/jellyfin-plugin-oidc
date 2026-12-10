@@ -401,6 +401,7 @@ describe('collectProviders', () => {
         view.querySelector('#prov_scopes_0').value = 'openid profile';
         view.querySelector('#prov_enabled_0').checked = false;
         view.querySelector('#prov_trusted_email_link_0').checked = true;
+        view.querySelector('#prov_use_client_secret_post_0').checked = true;
 
         const result = collectProviders(view);
 
@@ -410,6 +411,7 @@ describe('collectProviders', () => {
         expect(result[0].Scopes).toBe('openid profile');
         expect(result[0].Enabled).toBe(false);
         expect(result[0].TrustedForEmailLinking).toBe(true);
+        expect(result[0].UseClientSecretPost).toBe(true);
     });
 
     it('ignores an edited-but-unverified issuer box for both PinnedIssuer and Authority', () => {

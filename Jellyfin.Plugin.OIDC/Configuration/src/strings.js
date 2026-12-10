@@ -104,6 +104,8 @@ export var STRINGS = {
         clientSecretPlaceholderPrefix: 'Or reference an env var unique to this provider, e.g. ${',
         clientSecretFileLabel: 'Client Secret File',
         clientSecretFilePlaceholder: 'Optional: path to a file unique to this provider (e.g. a mounted Docker/K8s secret). Overrides Client Secret above.',
+        clientSecretPost: 'Use client_secret_post',
+        clientSecretPostDesc: 'Send the client ID and secret in the token request body instead of HTTP Basic authentication. Enable only if your identity provider requires it.',
         scopesLabel: 'Scopes',
         additionalParamsLabel: 'Additional Parameters',
         additionalParamsPlaceholder: 'key=value1&key2=value2 (extra /authorize params)',

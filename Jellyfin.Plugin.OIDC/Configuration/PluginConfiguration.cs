@@ -126,6 +126,9 @@ public class OidcProviderConfig
     /// Path to a file holding the client secret (e.g. a mounted Docker/K8s secret); overrides <see cref="ClientSecret"/> when set. See <see cref="Services.ClientSecretResolver"/>.
     public string ClientSecretFile { get; set; } = string.Empty;
 
+    /// Use client_secret_post instead of the default client_secret_basic at the token endpoint.
+    public bool UseClientSecretPost { get; set; } = false;
+
     public string Scopes { get; set; } = "openid profile email";
 
     // Default matches the config page's fallback; Keycloak users set "realm_access.roles".
