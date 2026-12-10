@@ -1,4 +1,3 @@
-using System.Net.Http;
 using System.Threading.Tasks;
 using Jellyfin.Plugin.OIDC.Configuration;
 using Jellyfin.Plugin.OIDC.Services;
@@ -15,7 +14,7 @@ public class GuardedHttpClientFactoryTests
     public GuardedHttpClientFactoryTests(PluginTestFixture fixture) => _fixture = fixture;
 
     private static GuardedHttpClientFactory MakeFactory()
-        => new((_, _) => new HttpClient());
+        => new();
 
     [Fact]
     public async Task CreateAsync_PublicIpLiteral_ReturnsClientAndNoBlockReason()

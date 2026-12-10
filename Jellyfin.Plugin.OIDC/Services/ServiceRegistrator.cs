@@ -1,4 +1,3 @@
-using System.Net;
 using Jellyfin.Data.Events.Users;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Authentication;
@@ -21,8 +20,6 @@ public class ServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<UserProviderMapStore>();
         serviceCollection.AddHostedService(sp => sp.GetRequiredService<UserProviderMapStore>());
 
-        // Injected (not static) so tests can substitute a mock-backed HttpClient.
-        serviceCollection.AddSingleton<Func<IPAddress, bool, HttpClient>>(_ => AuthorityGuard.CreatePinnedHttpClient);
         serviceCollection.AddSingleton<GuardedHttpClientFactory>();
         serviceCollection.AddSingleton<OidcProtocolService>();
         serviceCollection.AddSingleton<ClaimsResolver>();

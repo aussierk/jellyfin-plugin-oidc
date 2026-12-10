@@ -1,8 +1,6 @@
 using System;
 using System.Net;
-using System.Net.Http;
 using System.Net.Sockets;
-using System.Threading;
 using System.Threading.Tasks;
 
 namespace Jellyfin.Plugin.OIDC.Services;
@@ -26,38 +24,6 @@ public static class AuthorityGuard
         var (blockReason, addresses) = await ResolveAndCheckAsync(authority, allowLoopback, allowLinkLocal, blockPrivateNetworks)
             .ConfigureAwait(false);
         return (blockReason, addresses.Length > 0 ? addresses[0] : null);
-    }
-
-    ///
-    /// Builds an <see cref="HttpClient"/> pinned to <paramref name="pinnedAddress"/> instead of
-    /// re-resolving DNS. TLS SNI/hostname validation is unaffected - only the socket destination
-    /// changes. Auto-redirect is OFF by default: a redirect target is never re-validated by the
-    /// guard, so following one would defeat the pin. A 15s timeout replaces HttpClient's 100s
-    /// default so a slow or hostile endpoint can't tie up the request.
-    ///
-    public static HttpClient CreatePinnedHttpClient(IPAddress pinnedAddress, bool allowAutoRedirect = false)
-    {
-        var handler = new SocketsHttpHandler
-        {
-            AllowAutoRedirect = allowAutoRedirect,
-            ConnectCallback = async (context, cancellationToken) =>
-            {
-                var endpoint = new IPEndPoint(pinnedAddress, context.DnsEndPoint.Port);
-                var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
-                try
-                {
-                    await socket.ConnectAsync(endpoint, cancellationToken).ConfigureAwait(false);
-                    return new NetworkStream(socket, ownsSocket: true);
-                }
-                catch
-                {
-                    socket.Dispose();
-                    throw;
-                }
-            }
-        };
-
-        return new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(15) };
     }
 
     internal static bool IsHttp(Uri uri) => uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps;

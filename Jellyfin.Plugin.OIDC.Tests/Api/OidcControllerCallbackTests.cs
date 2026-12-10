@@ -140,6 +140,7 @@ public class OidcControllerCallbackTests
         var session = stateManager.PeekAuthorizedSession(ExtractToken(content.Content!));
         Assert.Equal(["staff"], session!.Roles);
         Assert.Equal(1, handler.HitCount("/userinfo"));
+        Assert.Equal(1, handler.HitCount("/jwks"));
     }
 
     [Fact]

@@ -74,9 +74,10 @@ public sealed class LoginFlowService
             return CallbackOutcome.Failure(400, "Token exchange failed. Check plugin logs for details.");
         }
 
-        var signingKeys = await _protocol.ResolveSigningKeysAsync(disco, provider, providerId).ConfigureAwait(false);
+        var signingKeys = OidcProtocolService.SigningKeys(disco);
         if (signingKeys == null)
         {
+            _logger.LogError("OIDC: no signing keys for provider {Provider}; check its discovery document's jwks_uri", providerId);
             return CallbackOutcome.Failure(502, "Failed to fetch identity provider signing keys");
         }
 
