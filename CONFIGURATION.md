@@ -15,6 +15,7 @@ Go to **Admin Dashboard → Plugins → SSO-OIDC-Authentication → Providers ta
 | Client ID          | *(from your IdP)*                                    |
 | Client Secret      | *(from your IdP)*                                    |
 | Client Secret File | *(optional - see below)*                             |
+| Use client_secret_post | *(optional; off by default)*                     |
 | Scopes             | `openid profile email`                               |
 | Role Claim Path    | `groups`                                             |
 | Username Claim     | `preferred_username`                                 |
@@ -35,6 +36,10 @@ Go to **Admin Dashboard → Plugins → SSO-OIDC-Authentication → Providers ta
 > they follow query-string rules: `&`-separated `key=value` pairs, `%XX` is percent-decoded,
 > `+` decodes to a space, and surrounding whitespace is trimmed. A token with no `=` is
 > ignored (and logged). To send a literal `+` in a value, write it as `%2B`.
+
+By default, the plugin authenticates at the token endpoint with HTTP Basic (`client_secret_basic`).
+Enable **Use client_secret_post** only when the identity provider's client registration requires
+credentials in the POST body. The configured method must match the method registered at the IdP.
 
 After filling in the fields, click **Test Connection**. This validates the Issuer URL, fetches
 the discovery document, and pins the endpoints it returns (authorization, token, JWKS,

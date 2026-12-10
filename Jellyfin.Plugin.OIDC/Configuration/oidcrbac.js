@@ -95,6 +95,8 @@ var STRINGS = {
     clientSecretPlaceholderPrefix: "Or reference an env var unique to this provider, e.g. ${",
     clientSecretFileLabel: "Client Secret File",
     clientSecretFilePlaceholder: "Optional: path to a file unique to this provider (e.g. a mounted Docker/K8s secret). Overrides Client Secret above.",
+    clientSecretPost: "Use client_secret_post",
+    clientSecretPostDesc: "Send the client ID and secret in the token request body instead of HTTP Basic authentication. Enable only if your identity provider requires it.",
     scopesLabel: "Scopes",
     additionalParamsLabel: "Additional Parameters",
     additionalParamsPlaceholder: "key=value1&key2=value2 (extra /authorize params)",
@@ -599,6 +601,11 @@ function renderProviders(view) {
       "prov_secretfile_" + idx,
       p.ClientSecretFile,
       STRINGS.provider.clientSecretFilePlaceholder
+    ) + chkWithDesc(
+      "prov_use_client_secret_post_" + idx,
+      STRINGS.provider.clientSecretPost,
+      STRINGS.provider.clientSecretPostDesc,
+      p.UseClientSecretPost === true
     ) + fld(STRINGS.provider.scopesLabel, "text", "prov_scopes_" + idx, p.Scopes || "openid profile email", "") + fld(STRINGS.provider.additionalParamsLabel, "text", "prov_params_" + idx, p.AdditionalParameters || "", STRINGS.provider.additionalParamsPlaceholder, true) + (p.ProviderId ? el(
       "div",
       { class: "inputContainer full" },
@@ -707,6 +714,7 @@ function collectProviders(view) {
       ClientId: gval(view, "prov_clientid_" + idx),
       ClientSecret: gval(view, "prov_secret_" + idx),
       ClientSecretFile: gval(view, "prov_secretfile_" + idx),
+      UseClientSecretPost: gchk(view, "prov_use_client_secret_post_" + idx),
       Scopes: gval(view, "prov_scopes_" + idx),
       RoleClaim: gval(view, "prov_roleclaim_" + idx),
       UsernameClaim: gval(view, "prov_userclaim_" + idx),

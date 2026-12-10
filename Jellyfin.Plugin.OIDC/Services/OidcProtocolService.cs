@@ -253,6 +253,9 @@ public sealed class OidcProtocolService
             Address = disco.TokenEndpoint,
             ClientId = provider.ClientId,
             ClientSecret = ClientSecretResolver.Resolve(provider, _logger),
+            ClientCredentialStyle = provider.UseClientSecretPost
+                ? ClientCredentialStyle.PostBody
+                : ClientCredentialStyle.AuthorizationHeader,
             Code = code,
             RedirectUri = redirectUri,
             CodeVerifier = codeVerifier
