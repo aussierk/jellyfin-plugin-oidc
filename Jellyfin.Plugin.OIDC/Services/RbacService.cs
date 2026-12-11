@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data;
 using Jellyfin.Data.Enums;
@@ -15,6 +16,9 @@ namespace Jellyfin.Plugin.OIDC.Services;
 
 public class RbacService
 {
+    // Static because the service is scoped: concurrent logins must not each count the other as the remaining admin.
+    private static readonly SemaphoreSlim PolicyLock = new(1, 1);
+
     private readonly IUserManager _userManager;
     private readonly ILibraryManager _libraryManager;
     private readonly ILocalizationManager _localization;
@@ -83,68 +87,91 @@ public class RbacService
         var merged = MergeMappings(matchedMappings);
 
         var manageLibraries = config.EnableLibraryAccessManagement;
+        var mappedFolderIds = manageLibraries && !merged.EnableAllLibraries
+            ? ResolveLibraryIds(merged.LibraryIds, merged.LibraryNames)
+                .Select(id => Guid.TryParse(id, out var g) ? g : (Guid?)null)
+                .Where(g => g.HasValue)
+                .Select(g => g!.Value)
+                .ToArray()
+            : Array.Empty<Guid>();
+        var parentalRating = ResolveParentalRating(matchedMappings);
 
-        bool enableAllFolders;
-        Guid[] enabledFolderIds;
-        if (manageLibraries)
+        // Taken before the user is re-read: a snapshot loaded outside the lock can predate another login's write.
+        await PolicyLock.WaitAsync().ConfigureAwait(false);
+        try
         {
-            enableAllFolders = merged.EnableAllLibraries;
-            enabledFolderIds = Array.Empty<Guid>();
-            if (!merged.EnableAllLibraries)
+            user = _userManager.GetUserById(userId);
+            if (user == null)
             {
-                var resolvedIds = ResolveLibraryIds(merged.LibraryIds, merged.LibraryNames);
-                enabledFolderIds = resolvedIds
-                    .Select(id => Guid.TryParse(id, out var g) ? g : (Guid?)null)
-                    .Where(g => g.HasValue)
-                    .Select(g => g!.Value)
-                    .ToArray();
+                _logger.LogWarning("User {UserId} not found for RBAC application", userId);
+                return;
             }
+
+            var enableAllFolders = manageLibraries
+                ? merged.EnableAllLibraries
+                : user.HasPermission(PermissionKind.EnableAllFolders);
+            var enabledFolderIds = manageLibraries
+                ? mappedFolderIds
+                : user.GetPreferenceValues<Guid>(PreferenceKind.EnabledFolders);
+
+            var (parentalScore, parentalSubScore) = parentalRating
+                ?? (user.MaxParentalRatingScore, user.MaxParentalRatingSubScore);
+
+            // Snapshot current state, then mutate only the RBAC-owned fields below so everything else
+            // (schedules, tags, bitrate caps) survives login. UpdatePolicyAsync, not UpdateUserAsync,
+            // so the runtime state AuthenticateDirect reads right after reflects the new admin flag.
+            var policy = ReadCurrentPolicy(user);
+
+            // Never leave the server without an administrator.
+            var keepAdmin = !merged.IsAdmin && user.HasPermission(PermissionKind.IsAdministrator) && !HasOtherAdmin(userId);
+            if (keepAdmin)
+            {
+                _logger.LogWarning(
+                    "OIDC audit: decision=keep-admin provider={Provider} user={User} reason=last-administrator",
+                    providerId, user.Username);
+            }
+
+            policy.IsAdministrator = merged.IsAdmin || keepAdmin;
+            policy.EnableMediaPlayback = merged.EnableMediaPlayback;
+            policy.EnableRemoteAccess = merged.EnableRemoteAccess;
+            policy.EnableAudioPlaybackTranscoding = merged.EnableTranscoding;
+            policy.EnableVideoPlaybackTranscoding = merged.EnableTranscoding;
+            policy.EnableLiveTvAccess = merged.EnableLiveTv;
+            policy.EnableLiveTvManagement = merged.EnableLiveTvManagement;
+            policy.EnableContentDeletion = merged.EnableContentDeletion;
+            policy.EnableCollectionManagement = merged.EnableCollectionManagement;
+            policy.EnableSubtitleManagement = merged.EnableSubtitleManagement;
+            policy.EnableAllFolders = enableAllFolders;
+            policy.EnabledFolders = enabledFolderIds;
+            policy.MaxParentalRating = parentalScore;
+            policy.MaxParentalSubRating = parentalSubScore;
+
+            await _userManager.UpdatePolicyAsync(userId, policy).ConfigureAwait(false);
+
+            // Name which matched mapping(s) carried IsAdmin, so "why is this user an admin" is auditable.
+            var adminGrantedBy = merged.IsAdmin
+                ? string.Join(", ", matchedMappings.Where(m => m.IsAdmin).Select(m => m.RoleName))
+                : "none";
+
+            _logger.LogInformation(
+                "OIDC audit: decision=rbac provider={Provider} user={User} admin={IsAdmin} adminGrantedBy=[{AdminGrantedBy}] libraries={Libraries} roles=[{Roles}]",
+                providerId,
+                user.Username,
+                policy.IsAdministrator,
+                adminGrantedBy,
+                manageLibraries ? (enableAllFolders ? "ALL" : enabledFolderIds.Length.ToString()) : "unchanged",
+                string.Join(", ", matchedMappings.Select(m => m.RoleName)));
         }
-        else
+        finally
         {
-            enableAllFolders = user.HasPermission(PermissionKind.EnableAllFolders);
-            enabledFolderIds = user.GetPreferenceValues<Guid>(PreferenceKind.EnabledFolders);
+            PolicyLock.Release();
         }
-
-        var (parentalScore, parentalSubScore) = ResolveParentalRating(matchedMappings)
-            ?? (user.MaxParentalRatingScore, user.MaxParentalRatingSubScore);
-
-        // Snapshot current state, then mutate only the RBAC-owned fields below so everything else
-        // (schedules, tags, bitrate caps) survives login. UpdatePolicyAsync, not UpdateUserAsync,
-        // so the runtime state AuthenticateDirect reads right after reflects the new admin flag.
-        var policy = ReadCurrentPolicy(user);
-
-        policy.IsAdministrator = merged.IsAdmin;
-        policy.EnableMediaPlayback = merged.EnableMediaPlayback;
-        policy.EnableRemoteAccess = merged.EnableRemoteAccess;
-        policy.EnableAudioPlaybackTranscoding = merged.EnableTranscoding;
-        policy.EnableVideoPlaybackTranscoding = merged.EnableTranscoding;
-        policy.EnableLiveTvAccess = merged.EnableLiveTv;
-        policy.EnableLiveTvManagement = merged.EnableLiveTvManagement;
-        policy.EnableContentDeletion = merged.EnableContentDeletion;
-        policy.EnableCollectionManagement = merged.EnableCollectionManagement;
-        policy.EnableSubtitleManagement = merged.EnableSubtitleManagement;
-        policy.EnableAllFolders = enableAllFolders;
-        policy.EnabledFolders = enabledFolderIds;
-        policy.MaxParentalRating = parentalScore;
-        policy.MaxParentalSubRating = parentalSubScore;
-
-        await _userManager.UpdatePolicyAsync(userId, policy).ConfigureAwait(false);
-
-        // Name which matched mapping(s) carried IsAdmin, so "why is this user an admin" is auditable.
-        var adminGrantedBy = merged.IsAdmin
-            ? string.Join(", ", matchedMappings.Where(m => m.IsAdmin).Select(m => m.RoleName))
-            : "none";
-
-        _logger.LogInformation(
-            "OIDC audit: decision=rbac provider={Provider} user={User} admin={IsAdmin} adminGrantedBy=[{AdminGrantedBy}] libraries={Libraries} roles=[{Roles}]",
-            providerId,
-            user.Username,
-            merged.IsAdmin,
-            adminGrantedBy,
-            manageLibraries ? (enableAllFolders ? "ALL" : enabledFolderIds.Length.ToString()) : "unchanged",
-            string.Join(", ", matchedMappings.Select(m => m.RoleName)));
     }
+
+    private bool HasOtherAdmin(Guid userId)
+        => _userManager.GetUsers().Any(u => u.Id != userId
+            && u.HasPermission(PermissionKind.IsAdministrator)
+            && !u.HasPermission(PermissionKind.IsDisabled));
 
     /// Re-derives a <see cref="UserPolicy"/> snapshot of the user's current permission/preference
     /// flags. There's no framework method to read one back - <see cref="UserPolicy"/> only exists
