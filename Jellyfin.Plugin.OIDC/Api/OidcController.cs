@@ -272,7 +272,7 @@ public class OidcController : ControllerBase
             _logger.LogWarning(
                 "OIDC audit: decision=deny provider={Provider} subject={Subject} user={User} reason=sync-{Reason}",
                 session.ProviderId, ClaimParser.RedactSubject(session.Subject), session.Username, ex.Message);
-            return Forbid();
+            return Denied(ex);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -334,7 +334,7 @@ public class OidcController : ControllerBase
             catch (InvalidOperationException ex)
             {
                 _logger.LogWarning("User sync failed during Quick Connect: {Message}", ex.Message);
-                return Forbid();
+                return Denied(ex);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -586,6 +586,12 @@ public class OidcController : ControllerBase
 
         return Ok(providers);
     }
+
+    // Only our own refusals carry a message meant for the person signing in.
+    private ActionResult Denied(InvalidOperationException ex)
+        => ex is SsoDeniedException
+            ? new ContentResult { StatusCode = 403, ContentType = "text/plain; charset=utf-8", Content = ex.Message }
+            : Forbid();
 
     private static OidcProviderConfig? GetProvider(string providerId)
         => OidcPlugin.CurrentConfig.FindProvider(providerId) is { Enabled: true } p ? p : null;

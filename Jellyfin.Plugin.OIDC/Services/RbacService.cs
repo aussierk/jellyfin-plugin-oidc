@@ -80,7 +80,7 @@ public class RbacService
             _logger.LogWarning(
                 "OIDC audit: decision=deny provider={Provider} user={User} reason=no-role-match roles=[{Roles}]",
                 providerId, user.Username, string.Join(", ", userRoles));
-            throw new InvalidOperationException(
+            throw new SsoDeniedException(
                 $"No role mapping matched user '{user.Username}'. Configure a matching role or a non-privileged default role.");
         }
 
