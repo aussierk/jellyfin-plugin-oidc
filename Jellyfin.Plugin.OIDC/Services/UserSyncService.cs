@@ -46,18 +46,18 @@ public class UserSyncService
     {
         if (string.IsNullOrWhiteSpace(username))
         {
-            throw new InvalidOperationException("Username from IdP token is empty.");
+            throw new SsoDeniedException("Username from IdP token is empty.");
         }
 
         if (username.Length > MaxUsernameLength)
         {
-            throw new InvalidOperationException(
+            throw new SsoDeniedException(
                 $"Username '{username[..20]}...' exceeds the maximum allowed length of {MaxUsernameLength} characters.");
         }
 
         if (username.Any(char.IsControl))
         {
-            throw new InvalidOperationException("Username from IdP token contains invalid control characters.");
+            throw new SsoDeniedException("Username from IdP token contains invalid control characters.");
         }
 
         // '/' and '\' aren't rejected by CreateUserAsync/Jellyfin's own validation until deeper in
@@ -68,7 +68,7 @@ public class UserSyncService
         // rejected username.
         if (username.IndexOfAny(['/', '\\']) >= 0)
         {
-            throw new InvalidOperationException("Username from IdP token contains a path separator ('/' or '\\'), which Jellyfin does not allow in usernames.");
+            throw new SsoDeniedException("Username from IdP token contains a path separator ('/' or '\\'), which Jellyfin does not allow in usernames.");
         }
 
         var config = OidcPlugin.CurrentConfig;
@@ -100,7 +100,7 @@ public class UserSyncService
                     _logger.LogWarning(
                         "OIDC audit: decision=deny provider={Provider} subject={Subject} user={User} reason=admin-email-link-refused",
                         providerId, ClaimParser.RedactSubject(sub), candidate.Username);
-                    throw new InvalidOperationException(
+                    throw new SsoDeniedException(
                         $"'{candidate.Username}' is an administrator account and cannot be linked to an OIDC identity by email. "
                         + "Sign in with the identity already registered to it.");
                 }
@@ -126,7 +126,7 @@ public class UserSyncService
             _logger.LogWarning(
                 "OIDC audit: decision=deny provider={Provider} subject={Subject} user={User} reason=admin-no-nonsub-link",
                 providerId, ClaimParser.RedactSubject(sub), user.Username);
-            throw new InvalidOperationException(
+            throw new SsoDeniedException(
                 $"'{user.Username}' is an administrator account. An OIDC login can only bind to it by its "
                 + "registered subject identity, not by a matching username.");
         }
@@ -138,7 +138,7 @@ public class UserSyncService
                 _logger.LogWarning(
                     "OIDC audit: decision=deny provider={Provider} subject={Subject} user={User} reason=auto-create-disabled",
                     providerId, ClaimParser.RedactSubject(sub), username);
-                throw new InvalidOperationException(
+                throw new SsoDeniedException(
                     $"User '{username}' does not exist and auto-creation is disabled");
             }
 
@@ -154,7 +154,7 @@ public class UserSyncService
                 _logger.LogWarning(
                     "OIDC audit: decision=deny provider={Provider} subject={Subject} user={User} reason=invalid-username",
                     providerId, ClaimParser.RedactSubject(sub), username);
-                throw new InvalidOperationException(
+                throw new SsoDeniedException(
                     $"Username '{username}' from the IdP token is not valid for Jellyfin: {ex.Message}", ex);
             }
 
@@ -175,7 +175,7 @@ public class UserSyncService
                 _logger.LogWarning(
                     "OIDC audit: decision=deny provider={Provider} subject={Subject} user={User} reason=account-disabled",
                     providerId, ClaimParser.RedactSubject(sub), user.Username);
-                throw new InvalidOperationException(
+                throw new SsoDeniedException(
                     $"User '{user.Username}' is disabled in Jellyfin. Remove them from the IdP or re-enable them in Jellyfin.");
             }
 
@@ -198,7 +198,7 @@ public class UserSyncService
                     _logger.LogWarning(
                         "Login blocked: user '{Username}' exists as a local account and MigrateLocalUsers is disabled.",
                         user.Username);
-                    throw new InvalidOperationException(
+                    throw new SsoDeniedException(
                         $"User '{user.Username}' is a local account. Enable MigrateLocalUsers to allow OIDC login for this account.");
                 }
             }
@@ -217,7 +217,7 @@ public class UserSyncService
                         "subject={Subject}.",
                         user.Username, bind.MismatchOnProvider ? "provider" : "subject",
                         bind.PreviousProviderId, providerId, ClaimParser.RedactSubject(sub));
-                    throw new InvalidOperationException(
+                    throw new SsoDeniedException(
                         $"User '{user.Username}' is registered to a different OIDC identity. " +
                         "Use the correct account or contact an administrator.");
                 }

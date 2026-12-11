@@ -1420,13 +1420,12 @@ public class OidcControllerTests
     }
 
     [Fact]
-    public async Task QuickConnectAuthorize_UserSyncFails_ReturnsForbid()
+    public async Task QuickConnectAuthorize_UserSyncFails_Returns403WithReason()
     {
         // User does not exist and auto-creation is disabled, so SyncUserAsync throws.
         var stateManager = new StateManager(NullLogger<StateManager>.Instance);
         var token = stateManager.StoreAuthorizedSession(MakeQcSession(username: "unknown-user"));
         var userManager = Substitute.For<IUserManager>();
-        userManager.GetUserByName("unknown-user").Returns((User?)null);
         _fixture.SetConfiguration(new PluginConfiguration
         {
             AutoCreateUsers = false,
@@ -1437,7 +1436,10 @@ public class OidcControllerTests
         var result = await controller.QuickConnectAuthorize(
             "keycloak", new QuickConnectAuthorizeRequest { Token = token!, Code = "123456" });
 
-        Assert.IsType<ForbidResult>(result);
+        var denied = Assert.IsType<ContentResult>(result);
+        Assert.Equal(403, denied.StatusCode);
+        Assert.StartsWith("text/plain", denied.ContentType);
+        Assert.Contains("auto-creation is disabled", denied.Content);
     }
 
     [Fact]

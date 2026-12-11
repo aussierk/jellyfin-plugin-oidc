@@ -63,7 +63,7 @@ public class UserSyncServiceTests
     {
         _fixture.SetConfiguration(new PluginConfiguration { AutoCreateUsers = true });
 
-        await Assert.ThrowsAsync<InvalidOperationException>(
+        await Assert.ThrowsAsync<SsoDeniedException>(
             () => MakeService(Substitute.For<IUserManager>()).SyncUserAsync("", null, null, null, false, "keycloak"));
     }
 
@@ -72,7 +72,7 @@ public class UserSyncServiceTests
     {
         _fixture.SetConfiguration(new PluginConfiguration { AutoCreateUsers = true });
 
-        await Assert.ThrowsAsync<InvalidOperationException>(
+        await Assert.ThrowsAsync<SsoDeniedException>(
             () => MakeService(Substitute.For<IUserManager>()).SyncUserAsync("   ", null, null, null, false, "keycloak"));
     }
 
@@ -100,7 +100,7 @@ public class UserSyncServiceTests
         _fixture.SetConfiguration(new PluginConfiguration { AutoCreateUsers = true });
         var overLimit = new string('a', 256);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(
+        await Assert.ThrowsAsync<SsoDeniedException>(
             () => MakeService(Substitute.For<IUserManager>()).SyncUserAsync(overLimit, null, null, null, false, "keycloak"));
     }
 
@@ -109,7 +109,7 @@ public class UserSyncServiceTests
     {
         _fixture.SetConfiguration(new PluginConfiguration { AutoCreateUsers = true });
 
-        await Assert.ThrowsAsync<InvalidOperationException>(
+        await Assert.ThrowsAsync<SsoDeniedException>(
             () => MakeService(Substitute.For<IUserManager>()).SyncUserAsync("alice\x00", null, null, null, false, "keycloak"));
     }
 
@@ -123,7 +123,7 @@ public class UserSyncServiceTests
         // CreateUserAsync and surface as an unhandled ArgumentException (-> 500).
         _fixture.SetConfiguration(new PluginConfiguration { AutoCreateUsers = true });
 
-        await Assert.ThrowsAsync<InvalidOperationException>(
+        await Assert.ThrowsAsync<SsoDeniedException>(
             () => MakeService(Substitute.For<IUserManager>()).SyncUserAsync(username, null, null, null, false, "keycloak"));
     }
 
@@ -138,7 +138,7 @@ public class UserSyncServiceTests
             .Returns<Task<User>>(_ => Task.FromException<User>(new ArgumentException("Usernames can contain unicode symbols, numbers...")));
         _fixture.SetConfiguration(new PluginConfiguration { AutoCreateUsers = true });
 
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+        var ex = await Assert.ThrowsAsync<SsoDeniedException>(
             () => MakeService(userManager).SyncUserAsync("weird.name", null, null, null, false, "keycloak"));
         Assert.IsType<ArgumentException>(ex.InnerException);
     }
@@ -198,7 +198,7 @@ public class UserSyncServiceTests
         userManager.GetUserByName("alice").Returns((User?)null);
         _fixture.SetConfiguration(new PluginConfiguration { AutoCreateUsers = false });
 
-        await Assert.ThrowsAsync<InvalidOperationException>(
+        await Assert.ThrowsAsync<SsoDeniedException>(
             () => MakeService(userManager).SyncUserAsync("alice", null, null, null, false, "keycloak"));
     }
 
@@ -234,7 +234,7 @@ public class UserSyncServiceTests
             UserProviderMap = [new UserProviderEntry { Username = "alice", ProviderId = "keycloak" }]
         });
 
-        await Assert.ThrowsAsync<InvalidOperationException>(
+        await Assert.ThrowsAsync<SsoDeniedException>(
             () => MakeService(userManager).SyncUserAsync("alice", null, null, null, false, "okta"));
     }
 
@@ -313,7 +313,7 @@ public class UserSyncServiceTests
             UserProviderMap = [new UserProviderEntry { Username = "alice", ProviderId = "keycloak" }]
         });
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => MakeService(userManager)
+        await Assert.ThrowsAsync<SsoDeniedException>(() => MakeService(userManager)
             .SyncUserAsync("alice", null, "new-sub", null, emailVerified: false, "authentik"));
     }
 
@@ -339,7 +339,7 @@ public class UserSyncServiceTests
 
         // Same provider, same preferred_username, but a different subject and no verified email
         // to vouch for the caller - must be denied, not silently authenticated as alice.
-        await Assert.ThrowsAsync<InvalidOperationException>(() => MakeService(userManager)
+        await Assert.ThrowsAsync<SsoDeniedException>(() => MakeService(userManager)
             .SyncUserAsync("alice", null, "attacker-sub", null, emailVerified: false, "keycloak"));
     }
 
@@ -365,7 +365,7 @@ public class UserSyncServiceTests
         };
         _fixture.SetConfiguration(config);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => MakeService(userManager)
+        await Assert.ThrowsAsync<SsoDeniedException>(() => MakeService(userManager)
             .SyncUserAsync("alice", null, "attacker-sub", "attacker@evil.com", emailVerified: true, "keycloak"));
 
         // Ownership must be untouched - the old bug rewrote Subject/UserId here instead of throwing.
@@ -457,7 +457,7 @@ public class UserSyncServiceTests
         };
         _fixture.SetConfiguration(config);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => MakeService(userManager)
+        await Assert.ThrowsAsync<SsoDeniedException>(() => MakeService(userManager)
             .SyncUserAsync("root", null, "new-sub", "root@example.com", emailVerified: true, "authentik"));
     }
 
@@ -478,7 +478,7 @@ public class UserSyncServiceTests
         });
 
         // Fresh subject, username "admin" collides with the existing administrator - must not bind.
-        await Assert.ThrowsAsync<InvalidOperationException>(() => MakeService(userManager)
+        await Assert.ThrowsAsync<SsoDeniedException>(() => MakeService(userManager)
             .SyncUserAsync("admin", null, "attacker-sub", null, emailVerified: false, "keycloak"));
     }
 
@@ -514,7 +514,7 @@ public class UserSyncServiceTests
         userManager.GetUserByName("alice").Returns(user);
         _fixture.SetConfiguration(new PluginConfiguration { MigrateLocalUsers = false });
 
-        await Assert.ThrowsAsync<InvalidOperationException>(
+        await Assert.ThrowsAsync<SsoDeniedException>(
             () => MakeService(userManager).SyncUserAsync("alice", null, null, null, false, "keycloak"));
     }
 
@@ -542,7 +542,7 @@ public class UserSyncServiceTests
         userManager.GetUserByName("alice").Returns(user);
         _fixture.SetConfiguration(new PluginConfiguration { AutoCreateUsers = true });
 
-        await Assert.ThrowsAsync<InvalidOperationException>(
+        await Assert.ThrowsAsync<SsoDeniedException>(
             () => MakeService(userManager).SyncUserAsync("alice", null, null, null, false, "keycloak"));
     }
 
