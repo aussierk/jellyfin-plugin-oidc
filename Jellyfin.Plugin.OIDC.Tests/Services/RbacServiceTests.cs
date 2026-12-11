@@ -40,6 +40,58 @@ public class RbacServiceTests
         => new(userManager, libraryManager, localization ?? Substitute.For<ILocalizationManager>(),
             NullLogger<RbacService>.Instance);
 
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task Admin_IsOnlyDemotedWhenAnotherAdminExists(bool otherAdminExists, bool staysAdmin)
+    {
+        var userId = Guid.NewGuid();
+        var user = MakeUser();
+        user.SetPermission(PermissionKind.IsAdministrator, true);
+        var other = MakeUser("other");
+        other.SetPermission(PermissionKind.IsAdministrator, otherAdminExists);
+        var userManager = Substitute.For<IUserManager>();
+        userManager.GetUserById(userId).Returns(user);
+        userManager.GetUsers().Returns([other]);
+        _fixture.SetConfiguration(new PluginConfiguration { RoleMappings = [new RoleMapping { RoleName = "viewers" }] });
+
+        await MakeService(userManager, Substitute.For<ILibraryManager>())
+            .ApplyRoleMappingsAsync(userId, ["viewers"], "keycloak");
+
+        await userManager.Received(1).UpdatePolicyAsync(userId, Arg.Is<UserPolicy>(p => p.IsAdministrator == staysAdmin));
+    }
+
+    [Fact]
+    public async Task ConcurrentLogins_OfTheOnlyTwoAdmins_LeaveOneAdmin()
+    {
+        User[] admins = [MakeUser("a"), MakeUser("b")];
+        var write = new TaskCompletionSource();
+        var userManager = Substitute.For<IUserManager>();
+        userManager.GetUsers().Returns(admins);
+        foreach (var admin in admins)
+        {
+            admin.SetPermission(PermissionKind.IsAdministrator, true);
+            userManager.GetUserById(admin.Id).Returns(admin);
+            userManager.UpdatePolicyAsync(admin.Id, Arg.Any<UserPolicy>()).Returns(async call =>
+            {
+                await write.Task;
+                admin.SetPermission(PermissionKind.IsAdministrator, call.Arg<UserPolicy>().IsAdministrator);
+            });
+        }
+
+        _fixture.SetConfiguration(new PluginConfiguration { RoleMappings = [new RoleMapping { RoleName = "viewers" }] });
+
+        // One service per login, matching the scoped registration.
+        var logins = admins
+            .Select(a => MakeService(userManager, Substitute.For<ILibraryManager>())
+                .ApplyRoleMappingsAsync(a.Id, ["viewers"], "keycloak"))
+            .ToArray();
+        write.SetResult();
+        await Task.WhenAll(logins);
+
+        Assert.Single(admins, a => a.HasPermission(PermissionKind.IsAdministrator));
+    }
+
     // ── early-exit when user not found ─────────────────────────────────────────
 
     [Fact]
@@ -66,7 +118,6 @@ public class RbacServiceTests
         var userId = Guid.NewGuid();
         var userManager = Substitute.For<IUserManager>();
         userManager.GetUserById(userId).Returns(MakeUser());
-        userManager.UpdatePolicyAsync(Arg.Any<Guid>(), Arg.Any<UserPolicy>()).Returns(Task.CompletedTask);
         _fixture.SetConfiguration(new PluginConfiguration
         {
             RoleMappings = [new RoleMapping { RoleName = "admins", IsAdmin = true }]
@@ -85,7 +136,6 @@ public class RbacServiceTests
         var userId = Guid.NewGuid();
         var userManager = Substitute.For<IUserManager>();
         userManager.GetUserById(userId).Returns(MakeUser());
-        userManager.UpdatePolicyAsync(Arg.Any<Guid>(), Arg.Any<UserPolicy>()).Returns(Task.CompletedTask);
         _fixture.SetConfiguration(new PluginConfiguration
         {
             RoleMappings = [new RoleMapping { RoleName = "viewers", EnableMediaPlayback = true }]
@@ -115,7 +165,7 @@ public class RbacServiceTests
             ]
         });
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
             MakeService(userManager, Substitute.For<ILibraryManager>())
                 .ApplyRoleMappingsAsync(userId, ["admins"], "okta"));
 
@@ -128,7 +178,6 @@ public class RbacServiceTests
         var userId = Guid.NewGuid();
         var userManager = Substitute.For<IUserManager>();
         userManager.GetUserById(userId).Returns(MakeUser());
-        userManager.UpdatePolicyAsync(Arg.Any<Guid>(), Arg.Any<UserPolicy>()).Returns(Task.CompletedTask);
         _fixture.SetConfiguration(new PluginConfiguration
         {
             RoleMappings =
@@ -152,7 +201,6 @@ public class RbacServiceTests
         var userId = Guid.NewGuid();
         var userManager = Substitute.For<IUserManager>();
         userManager.GetUserById(userId).Returns(MakeUser());
-        userManager.UpdatePolicyAsync(Arg.Any<Guid>(), Arg.Any<UserPolicy>()).Returns(Task.CompletedTask);
         _fixture.SetConfiguration(new PluginConfiguration
         {
             RoleMappings =
@@ -178,7 +226,6 @@ public class RbacServiceTests
         var userId = Guid.NewGuid();
         var userManager = Substitute.For<IUserManager>();
         userManager.GetUserById(userId).Returns(MakeUser());
-        userManager.UpdatePolicyAsync(Arg.Any<Guid>(), Arg.Any<UserPolicy>()).Returns(Task.CompletedTask);
         _fixture.SetConfiguration(new PluginConfiguration
         {
             DefaultRoleName = "default-viewer",
@@ -208,7 +255,7 @@ public class RbacServiceTests
             RoleMappings = [new RoleMapping { RoleName = "admins", IsAdmin = true }]
         });
 
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var exception = await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
             MakeService(userManager, Substitute.For<ILibraryManager>())
                 .ApplyRoleMappingsAsync(userId, ["viewers"], "keycloak"));
 
@@ -228,7 +275,7 @@ public class RbacServiceTests
             RoleMappings = [new RoleMapping { RoleName = "admins", IsAdmin = true }]
         });
 
-        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+        var exception = await Assert.ThrowsAnyAsync<InvalidOperationException>(() =>
             MakeService(userManager, Substitute.For<ILibraryManager>())
                 .ApplyRoleMappingsAsync(userId, ["viewers"], "keycloak"));
 
@@ -245,7 +292,6 @@ public class RbacServiceTests
         var userId = Guid.NewGuid();
         var userManager = Substitute.For<IUserManager>();
         userManager.GetUserById(userId).Returns(MakeUser(disabled: true));
-        userManager.UpdatePolicyAsync(Arg.Any<Guid>(), Arg.Any<UserPolicy>()).Returns(Task.CompletedTask);
         _fixture.SetConfiguration(new PluginConfiguration
         {
             RoleMappings = [new RoleMapping { RoleName = "admins", IsAdmin = true }]
