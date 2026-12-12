@@ -48,8 +48,8 @@ public sealed class AuthorizedSession
 
     /// <summary>
     /// Set once the Jellyfin user has been provisioned/synced for this session (Quick Connect
-    /// peeks the session and retries on a mistyped code - this lets the retry skip re-running
-    /// SyncUser + RBAC). Mutable because the session object is reused across peeks.
+    /// peeks the session and retries on a mistyped code - this lets the retry skip
+    /// provisioning). Mutable because the session object is reused across peeks.
     /// </summary>
     public Guid? SyncedUserId { get; set; }
 
