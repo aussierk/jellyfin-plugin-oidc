@@ -11,6 +11,8 @@ namespace Jellyfin.Plugin.OIDC.Services;
 ///
 public static class AdmissionService
 {
+    public const string DeniedMessage = "Your account is not permitted to sign in to this server.";
+
     ///
     /// Returns a deny reason, or <c>null</c> when the user matches any active allowlist rule
     /// (or no rule is set). A domain rule matches the exact domain or any subdomain of it

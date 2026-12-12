@@ -316,33 +316,51 @@ public class OidcController : ControllerBase
             return BadRequest("Missing Quick Connect code");
         }
 
-        // Provision + apply RBAC once per session; a mistyped-code retry peeks the same object and skips it.
-        Guid userId;
-        if (session.SyncedUserId is { } alreadySynced)
+        // Provision once per session; a mistyped-code retry re-runs the sign-in and role checks.
+        var userId = session.SyncedUserId ?? Guid.Empty;
+        var retry = session.SyncedUserId != null;
+        try
         {
-            userId = alreadySynced;
-        }
-        else
-        {
-            try
+            if (retry)
+            {
+                if (AdmissionService.Evaluate(
+                        OidcPlugin.CurrentConfig, session.Roles, session.Email ?? string.Empty, session.EmailVerified) != null)
+                {
+                    throw new SsoDeniedException(AdmissionService.DeniedMessage);
+                }
+
+                await _userSyncService.ConfirmAsync(
+                    userId, session.Username, session.DisplayName, session.Subject, session.Email,
+                    session.EmailVerified, session.ProviderId).ConfigureAwait(false);
+            }
+            else
             {
                 userId = await _userSyncService.SyncUserAsync(
                     session.Username, session.DisplayName, session.Subject, session.Email, session.EmailVerified, session.ProviderId).ConfigureAwait(false);
-                await _userSyncService.ApplyRolesAsync(userId, session.Roles, session.ProviderId).ConfigureAwait(false);
-                await _userSyncService.ApplyProfileImageAsync(userId, session.PictureUrl, session.ProviderId).ConfigureAwait(false);
-            }
-            catch (InvalidOperationException ex)
-            {
-                _logger.LogWarning("User sync failed during Quick Connect: {Message}", ex.Message);
-                return Denied(ex);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                _logger.LogError(ex, "Quick Connect user sync failed for {Username}", session.Username);
-                return StatusCode(500, "Quick Connect authorization failed");
             }
 
-            session.SyncedUserId = userId;
+            await _userSyncService.ApplyRolesAsync(userId, session.Roles, session.ProviderId).ConfigureAwait(false);
+            if (!retry)
+            {
+                await _userSyncService.ApplyProfileImageAsync(userId, session.PictureUrl, session.ProviderId).ConfigureAwait(false);
+                session.SyncedUserId = userId;
+            }
+        }
+        catch (SsoDeniedException ex)
+        {
+            // Access changed since the first attempt: the login has to be redone.
+            if (retry)
+            {
+                _stateManager.InvalidateAuthorizedSession(request.Token);
+            }
+
+            _logger.LogWarning("User sync failed during Quick Connect: {Message}", ex.Message);
+            return Denied(ex);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Quick Connect user sync failed for {Username}", session.Username);
+            return StatusCode(500, "Quick Connect authorization failed");
         }
 
         try
