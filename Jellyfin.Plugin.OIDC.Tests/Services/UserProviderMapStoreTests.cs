@@ -110,17 +110,15 @@ public class UserProviderMapStoreTests : IDisposable
     }
 
     [Fact]
-    public void BindOidcLogin_DifferentSubjectSameUsername_DifferentUser_IsConflict_EvenWithTrustLink()
+    public void BindOidcLogin_SubjectBoundToAnotherUser_IsConflict_EvenWithTrustLink()
     {
         var store = NewStore();
         store.Upsert(Row("s-1", "alice", "u1"));
 
-        // A different subject presenting the same preferred_username, resolving to a different
-        // Jellyfin user - account takeover attempt. No-displace: even a trusted link can't rebind
-        // a row that already points at another user.
+        // No-displace: even a trusted link can't rebind a row that already points at another user.
         foreach (var trust in new[] { false, true })
         {
-            var denied = store.BindOidcLogin("kc", "s-2", "alice", "u2", string.Empty, false, trustLink: trust);
+            var denied = store.BindOidcLogin("kc", "s-1", "alice", "u2", string.Empty, false, trustLink: trust);
             Assert.Equal(MapBindOutcome.Conflict, denied.Outcome);
             Assert.Equal("s-1", store.FindBySubject("kc", "s-1")!.Subject); // row untouched
             Assert.Equal("u1", store.FindBySubject("kc", "s-1")!.UserId);
@@ -227,5 +225,149 @@ public class UserProviderMapStoreTests : IDisposable
         Assert.Equal(2, store.Count);
         Assert.True(File.Exists(_path));
         Assert.Empty(_fixture.Plugin.Configuration.UserProviderMap); // old copy cleared
+    }
+
+    // Stored names go stale when an account is renamed in the Jellyfin dashboard.
+
+    [Fact]
+    public void Rename_LeavesAnotherAccountsStaleNameAlone()
+    {
+        var store = NewStore();
+        store.Upsert(Row("s-a", "bob", Guid.NewGuid().ToString()));
+
+        Assert.False(store.Rename(Guid.NewGuid().ToString(), "bob", "bobby"));
+
+        Assert.Equal("bob", store.FindBySubject("kc", "s-a")!.Username);
+    }
+
+    [Fact]
+    public void BindOidcLogin_AnotherAccountsStaleName_DoesNotBlockTheNewOwnerOfIt()
+    {
+        var store = NewStore();
+        store.Upsert(Row("s-a", "bob", "u1"));
+
+        var r = store.BindOidcLogin("kc", "s-b", "bob", "u2", string.Empty, false, trustLink: false);
+
+        Assert.Equal(MapBindOutcome.Created, r.Outcome);
+        Assert.Equal("u1", store.FindBySubject("kc", "s-a")!.UserId);
+    }
+
+    [Fact]
+    public void BindOidcLogin_RenamedAccount_StillRefusesASecondIdentity()
+    {
+        var store = NewStore();
+        store.Upsert(Row("s-a", "bob", "u1"));
+
+        var r = store.BindOidcLogin("kc", "s-x", "robert", "u1", string.Empty, false, trustLink: false);
+
+        Assert.Equal(MapBindOutcome.Conflict, r.Outcome);
+    }
+
+    [Fact]
+    public void PruneUser_KeepsRevocations_WithoutReservingTheName()
+    {
+        var store = new UserProviderMapStore([], NullLogger<UserProviderMapStore>.Instance);
+        var user = Guid.NewGuid();
+        store.Upsert(UserProviderMapStore.CreateEntry("alice", "keycloak", "sub-1", user.ToString(), string.Empty, false));
+        store.Upsert(new UserProviderEntry { Username = "bob", ProviderId = "keycloak", Subject = "sub-2", Revoked = true });
+        store.RemoveLink("keycloak", null, "nobody");
+        store.ReplaceWithLink(new UserProviderEntry { Username = "alice", ProviderId = "keycloak", UserId = user.ToString(), AdminLinked = true });
+
+        store.PruneUser(user, "alice");
+        store.PruneUser(Guid.NewGuid(), "bob");
+
+        Assert.True(store.IsRevoked("keycloak", "sub-1"));
+        Assert.True(store.IsRevoked("keycloak", "sub-2"));
+        Assert.All(store.Snapshot(), e => Assert.True(e.Revoked));
+        var bind = store.BindOidcLogin("keycloak", "new-sub", "bob", Guid.NewGuid().ToString(), string.Empty, false, trustLink: false);
+        Assert.Equal(MapBindOutcome.Created, bind.Outcome);
+    }
+
+    [Fact]
+    public void BindOidcLogin_RecordsTheIdpUsername_AndKeepsItWhenRevoked()
+    {
+        var store = new UserProviderMapStore([], NullLogger<UserProviderMapStore>.Instance);
+        var user = Guid.NewGuid();
+        store.Upsert(UserProviderMapStore.CreateEntry("John Doe", "keycloak", "sub-1", user.ToString(), string.Empty, false));
+
+        var bind = store.BindOidcLogin(
+            "keycloak", "sub-1", "John Doe", user.ToString(), string.Empty, false, trustLink: false, idpUsername: "jdoe");
+
+        Assert.Equal(MapBindOutcome.Rebound, bind.Outcome);
+        Assert.Equal("jdoe", store.LastIdpUsername(user, "keycloak"));
+    }
+
+    [Fact]
+    public void RemovedLink_StillResolvesForLogout_ByItsSidAndSubject()
+    {
+        var store = new UserProviderMapStore([], NullLogger<UserProviderMapStore>.Instance);
+        var user = Guid.NewGuid();
+        store.Upsert(new UserProviderEntry
+        {
+            Username = "tv", ProviderId = "kc", Subject = "s-1", UserId = user.ToString(), AdminLinked = true
+        });
+        store.SetLogoutSid("kc", "s-1", "sess-9");
+        store.RemoveLink("kc", user.ToString(), null);
+
+        Assert.Equal(user.ToString(), store.ResolveForLogout("kc", sub: "", sid: "sess-9", username: null)!.UserId);
+        Assert.Equal(user.ToString(), store.ResolveForLogout("kc", sub: "s-1", sid: null, username: null)!.UserId);
+        Assert.Null(store.FindBySubject("kc", "s-1"));
+
+        store.PruneUser(user, "tv");
+        Assert.Empty(Assert.Single(store.Snapshot()).LogoutSid);
+    }
+
+    [Fact]
+    public void LastIdpUsername_IsOnlyWhatThatProviderSent()
+    {
+        var store = new UserProviderMapStore([], NullLogger<UserProviderMapStore>.Instance);
+        var user = Guid.NewGuid();
+        store.Upsert(new UserProviderEntry
+        {
+            Username = "alice", ProviderId = "old", Subject = "s", UserId = user.ToString(), IdpUsername = "alice@corp.com"
+        });
+
+        Assert.Null(store.LastIdpUsername(user, "new"));
+        Assert.Equal("alice@corp.com", store.LastIdpUsername(user, "old"));
+    }
+
+    // The blank-name rule is for administrator links; an old row has no name to wait for.
+    [Fact]
+    public void LegacyRow_IsStillPickedForItsProvider_WhenTheIdpNameDiffers()
+    {
+        var id = Guid.NewGuid().ToString();
+        var store = new UserProviderMapStore(
+            [
+                UserProviderMapStore.CreateEntry("john", "other", "other-sub", id, string.Empty, false),
+                new() { Username = "john", ProviderId = "keycloak", UserId = id }
+            ],
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<UserProviderMapStore>.Instance);
+
+        var bind = store.BindOidcLogin(
+            "keycloak", "sub-1", "john", id, string.Empty, false, trustLink: false, idpUsername: "jdoe");
+
+        Assert.Equal(MapBindOutcome.Rebound, bind.Outcome);
+    }
+
+    [Fact]
+    public void ResolveForLogout_UsernameFallback_SkipsPendingAndRemovedLinks()
+    {
+        var store = new UserProviderMapStore(
+            [
+                new() { ProviderId = "kc", Username = "bob", UserId = "u1", AdminLinked = true },
+                new() { ProviderId = "kc", Username = "carol", UserId = "u2", Revoked = true }
+            ],
+            NullLogger<UserProviderMapStore>.Instance);
+
+        Assert.Null(store.ResolveForLogout("kc", "unknown", null, "bob"));
+        Assert.Null(store.ResolveForLogout("kc", "unknown", null, "carol"));
+    }
+
+    [Fact]
+    public void Load_AllZeroUserId_IsTreatedAsNone()
+    {
+        File.WriteAllText(_path, "[{ \"Username\": \"admin\", \"UserId\": \"00000000-0000-0000-0000-000000000000\" }]");
+
+        Assert.Empty(Assert.Single(NewStore().Snapshot()).UserId);
     }
 }

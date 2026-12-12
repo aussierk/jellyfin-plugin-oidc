@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using Jellyfin.Data;
 using Jellyfin.Database.Implementations.Enums;
@@ -14,6 +16,11 @@ namespace Jellyfin.Plugin.OIDC.Services;
 public class UserSyncService
 {
     private const int MaxUsernameLength = 255;
+
+    // Static because the service is scoped: two first sign-ins must not both create the account.
+    private static readonly SemaphoreSlim AccountLock = new(1, 1);
+
+    private static readonly string OidcProviderId = typeof(Auth.OidcAuthProvider).FullName!;
 
     private readonly IUserManager _userManager;
     private readonly RbacService _rbacService;
@@ -72,17 +79,111 @@ public class UserSyncService
         }
 
         var config = OidcPlugin.CurrentConfig;
-        var oidcProviderId = typeof(Auth.OidcAuthProvider).FullName!;
         var sub = (subject ?? string.Empty).Trim();
         var mail = (email ?? string.Empty).Trim();
 
-        var entry = sub.Length > 0 ? _mapStore.FindBySubject(providerId, sub) : null;
+        Jellyfin.Database.Implementations.Entities.User? user;
+        var created = false;
 
-        var user = entry != null
-            ? ((Guid.TryParse(entry.UserId, out var uid) ? _userManager.GetUserById(uid) : null)
-               ?? _userManager.GetUserByName(entry.Username))
+        // Held until a new account is bound, so a concurrent sign-in can't see it half made.
+        await AccountLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            // One lock from the first lookup to the write, so an administrator's change can't land
+            // between deciding which account wins and binding it.
+            user = _mapStore.Atomically(
+                () => SignInExisting(config, providerId, sub, username, mail, emailVerified));
+
+            if (user == null)
+            {
+                created = true;
+
+                // The up-front checks above catch the common cases ('/', '\', control chars, length),
+                // but Jellyfin's own username rules can reject more (and can change between versions).
+                // Map that to the same clean deny path rather than letting it bubble up as a 500.
+                try
+                {
+                    user = await _userManager.CreateUserAsync(username).ConfigureAwait(false);
+                }
+                catch (ArgumentException ex)
+                {
+                    _logger.LogWarning(
+                        "OIDC audit: decision=deny provider={Provider} subject={Subject} user={User} reason=invalid-username",
+                        providerId, ClaimParser.RedactSubject(sub), username);
+                    throw new SsoDeniedException(
+                        $"Username '{username}' from the IdP token is not valid for Jellyfin: {ex.Message}", ex);
+                }
+
+                user.AuthenticationProviderId = OidcProviderId;
+                user.SetPermission(PermissionKind.IsDisabled, false);
+                await _userManager.UpdateUserAsync(user).ConfigureAwait(false);
+
+                _mapStore.Upsert(UserProviderMapStore.CreateEntry(
+                    user.Username, providerId, sub, user.Id.ToString(), mail, emailVerified, idpUsername: username));
+
+                _logger.LogInformation(
+                    "Created new OIDC user: {Username} (provider={Provider}, subject={Subject})",
+                    user.Username, providerId, ClaimParser.RedactSubject(sub));
+            }
+        }
+        finally
+        {
+            AccountLock.Release();
+        }
+
+        if (!created
+            && config.MigrateLocalUsers
+            && !string.Equals(user.AuthenticationProviderId, OidcProviderId, StringComparison.Ordinal))
+        {
+            _logger.LogInformation(
+                "Migrating user {Username} from {OldProvider} to OidcAuthProvider (provider={Provider})",
+                user.Username, user.AuthenticationProviderId ?? "none", providerId);
+            user.AuthenticationProviderId = OidcProviderId;
+            await _userManager.UpdateUserAsync(user).ConfigureAwait(false);
+        }
+
+        await ApplyDisplayNameAsync(user, displayName, config, providerId).ConfigureAwait(false);
+
+        _logger.LogDebug(
+            "Synced OIDC user: username={Username}, subject={Subject}, provider={Provider}",
+            user.Username, ClaimParser.RedactSubject(sub), providerId);
+
+        return user.Id;
+    }
+
+    /// Decides which account this identity signs in to, checks it may, and binds it. Returns null
+    /// when a new account should be created. Call inside the map's lock.
+    private Jellyfin.Database.Implementations.Entities.User? SignInExisting(
+        PluginConfiguration config, string providerId, string sub, string username, string mail, bool emailVerified)
+    {
+        // An administrator's pending link outranks whatever this identity resolved to before.
+        var claimant = sub.Length > 0
+            ? PendingLinkOwners(_userManager, _mapStore, providerId, username).FirstOrDefault()
             : null;
-        var resolvedBySubject = user != null;
+
+        // Except a disabled account's, when the identity already has an account. With none it still
+        // applies, so skipping it can't create one.
+        if (claimant != null && claimant.HasPermission(PermissionKind.IsDisabled)
+            && _mapStore.FindBySubject(providerId, sub) is { } bound && FindOwner(_userManager, bound) != null)
+        {
+            claimant = null;
+        }
+
+        // Only an administrator's new link, claimed above, lifts a revocation.
+        if (claimant == null && sub.Length > 0 && _mapStore.IsRevoked(providerId, sub))
+        {
+            _logger.LogWarning(
+                "OIDC audit: decision=deny provider={Provider} subject={Subject} user={User} reason=identity-revoked",
+                providerId, ClaimParser.RedactSubject(sub), username);
+            throw new SsoDeniedException(
+                "An administrator removed this sign-in's access. To restore it, an administrator can link an account "
+                + "to this sign-in on the plugin's configuration page.");
+        }
+
+        var entry = claimant == null && sub.Length > 0 ? _mapStore.FindBySubject(providerId, sub) : null;
+
+        var user = entry != null ? FindOwner(_userManager, entry) : claimant;
+        var resolvedBySubject = entry != null && user != null;
 
         // Opt-in, and only from a TrustedForEmailLinking provider: a verified email is only as
         // trustworthy as the IdP asserting it. Both stored and incoming email must be verified.
@@ -93,8 +194,7 @@ public class UserSyncService
             var byEmail = _mapStore.FindByVerifiedEmail(mail);
             if (byEmail != null)
             {
-                var candidate = (Guid.TryParse(byEmail.UserId, out var eid) ? _userManager.GetUserById(eid) : null)
-                                ?? _userManager.GetUserByName(byEmail.Username);
+                var candidate = FindOwner(_userManager, byEmail);
                 if (candidate != null && candidate.HasPermission(PermissionKind.IsAdministrator))
                 {
                     _logger.LogWarning(
@@ -118,19 +218,6 @@ public class UserSyncService
 
         user ??= _userManager.GetUserByName(username);
 
-        // A pure username match (no subject match, no vouched-email link) must never land on an
-        // administrator: end users can often choose their own username at the IdP.
-        if (user != null && !resolvedBySubject && !linkedByEmail
-            && user.HasPermission(PermissionKind.IsAdministrator))
-        {
-            _logger.LogWarning(
-                "OIDC audit: decision=deny provider={Provider} subject={Subject} user={User} reason=admin-no-nonsub-link",
-                providerId, ClaimParser.RedactSubject(sub), user.Username);
-            throw new SsoDeniedException(
-                $"'{user.Username}' is an administrator account. An OIDC login can only bind to it by its "
-                + "registered subject identity, not by a matching username.");
-        }
-
         if (user == null)
         {
             if (!config.AutoCreateUsers)
@@ -142,102 +229,117 @@ public class UserSyncService
                     $"User '{username}' does not exist and auto-creation is disabled");
             }
 
-            // The up-front checks above catch the common cases ('/', '\', control chars, length),
-            // but Jellyfin's own username rules can reject more (and can change between versions).
-            // Map that to the same clean deny path rather than letting it bubble up as a 500.
-            try
-            {
-                user = await _userManager.CreateUserAsync(username).ConfigureAwait(false);
-            }
-            catch (ArgumentException ex)
-            {
-                _logger.LogWarning(
-                    "OIDC audit: decision=deny provider={Provider} subject={Subject} user={User} reason=invalid-username",
-                    providerId, ClaimParser.RedactSubject(sub), username);
-                throw new SsoDeniedException(
-                    $"Username '{username}' from the IdP token is not valid for Jellyfin: {ex.Message}", ex);
-            }
-
-            user.AuthenticationProviderId = oidcProviderId;
-            user.SetPermission(PermissionKind.IsDisabled, false);
-            await _userManager.UpdateUserAsync(user).ConfigureAwait(false);
-
-            _mapStore.Upsert(UserProviderMapStore.CreateEntry(user.Username, providerId, sub, user.Id.ToString(), mail, emailVerified));
-
-            _logger.LogInformation(
-                "Created new OIDC user: {Username} (provider={Provider}, subject={Subject})",
-                user.Username, providerId, ClaimParser.RedactSubject(sub));
+            return null;
         }
-        else
+
+        var adminLinked = sub.Length > 0 && _mapStore.IsAdminLinked(providerId, user.Id, user.Username, sub, username);
+
+        // Users can often choose their own IdP username, so it alone (an old subject-less row
+        // included) never reaches an administrator.
+        if (!resolvedBySubject && !adminLinked && user.HasPermission(PermissionKind.IsAdministrator))
         {
-            if (user.HasPermission(PermissionKind.IsDisabled))
-            {
+            _logger.LogWarning(
+                "OIDC audit: decision=deny provider={Provider} subject={Subject} user={User} reason=admin-no-nonsub-link",
+                providerId, ClaimParser.RedactSubject(sub), user.Username);
+            throw new SsoDeniedException(
+                $"'{user.Username}' is an administrator account that is not linked to this sign-in. "
+                + "Link it under \"Link Existing Accounts\" on the plugin's configuration page.");
+        }
+
+        if (user.HasPermission(PermissionKind.IsDisabled))
+        {
+            _logger.LogWarning(
+                "OIDC audit: decision=deny provider={Provider} subject={Subject} user={User} reason=account-disabled",
+                providerId, ClaimParser.RedactSubject(sub), user.Username);
+            throw new SsoDeniedException(
+                $"User '{user.Username}' is disabled in Jellyfin. Remove them from the IdP or re-enable them in Jellyfin.");
+        }
+
+        // Only an administrator's link lets a local account in unmigrated, so switching an
+        // account back to password authentication still cuts off SSO.
+        var isOidcUser = string.Equals(user.AuthenticationProviderId, OidcProviderId, StringComparison.Ordinal);
+        if (!isOidcUser && !config.MigrateLocalUsers && !adminLinked)
+        {
+            _logger.LogWarning(
+                "Login blocked: user '{Username}' is a local account that is not linked to provider {Provider}, "
+                + "and MigrateLocalUsers is disabled.",
+                user.Username, providerId);
+            throw new SsoDeniedException(
+                $"'{user.Username}' is a local account that is not linked to this sign-in. An administrator "
+                + "can link it on the plugin's configuration page, or enable \"Migrate local users to SSO\".");
+        }
+
+        var bind = _mapStore.BindOidcLogin(
+            providerId, sub, user.Username, user.Id.ToString(), mail, emailVerified, trustLink: linkedByEmail,
+            idpUsername: username);
+
+        switch (bind.Outcome)
+        {
+            case MapBindOutcome.Created or MapBindOutcome.Rebound or MapBindOutcome.Unchanged:
+                break;
+
+            case MapBindOutcome.Revoked:
                 _logger.LogWarning(
-                    "OIDC audit: decision=deny provider={Provider} subject={Subject} user={User} reason=account-disabled",
+                    "OIDC audit: decision=deny provider={Provider} subject={Subject} user={User} reason=link-removed",
                     providerId, ClaimParser.RedactSubject(sub), user.Username);
                 throw new SsoDeniedException(
-                    $"User '{user.Username}' is disabled in Jellyfin. Remove them from the IdP or re-enable them in Jellyfin.");
-            }
+                    $"An administrator removed the sign-in link for '{user.Username}'. "
+                    + "An administrator can link it again on the plugin's configuration page.");
 
-            var isOidcUser = string.Equals(user.AuthenticationProviderId, oidcProviderId, StringComparison.Ordinal);
-
-            if (!isOidcUser)
-            {
-                if (config.MigrateLocalUsers)
-                {
-                    _logger.LogInformation(
-                        "Migrating user {Username} from {OldProvider} to OidcAuthProvider (provider={Provider})",
-                        user.Username, user.AuthenticationProviderId ?? "none", providerId);
-                    user.AuthenticationProviderId = oidcProviderId;
-                    await _userManager.UpdateUserAsync(user).ConfigureAwait(false);
-
-                    _mapStore.Upsert(UserProviderMapStore.CreateEntry(user.Username, providerId, sub, user.Id.ToString(), mail, emailVerified));
-                }
-                else
-                {
-                    _logger.LogWarning(
-                        "Login blocked: user '{Username}' exists as a local account and MigrateLocalUsers is disabled.",
-                        user.Username);
-                    throw new SsoDeniedException(
-                        $"User '{user.Username}' is a local account. Enable MigrateLocalUsers to allow OIDC login for this account.");
-                }
-            }
-            else
-            {
-                // One atomic find-decide-mutate in the store, closing the check-then-write race.
-                var bind = _mapStore.BindOidcLogin(
-                    providerId, sub, user.Username, user.Id.ToString(), mail, emailVerified, trustLink: linkedByEmail);
-
-                if (bind.Outcome == MapBindOutcome.Conflict)
-                {
-                    // owned by a different identity, and no verified-email link vouched for it.
-                    _logger.LogWarning(
-                        "Login blocked: user '{Username}' is already owned by a different {What} " +
-                        "(provider={RegisteredProvider}); login attempted via provider={AttemptedProvider} " +
-                        "subject={Subject}.",
-                        user.Username, bind.MismatchOnProvider ? "provider" : "subject",
-                        bind.PreviousProviderId, providerId, ClaimParser.RedactSubject(sub));
-                    throw new SsoDeniedException(
-                        $"User '{user.Username}' is registered to a different OIDC identity. " +
-                        "Use the correct account or contact an administrator.");
-                }
-
-                if (bind is { Outcome: MapBindOutcome.Rebound, WasIdentityMismatch: true })
-                {
-                    _logger.LogInformation(
-                        "OIDC audit: decision=migrate-provider provider={Provider} user={User} from={OldProvider}",
-                        providerId, user.Username, bind.PreviousProviderId);
-                }
-            }
+            // Anything else is refused, so a new outcome can't let a login through unhandled.
+            default:
+                // Owned by a different identity, and no verified-email link vouched for it.
+                _logger.LogWarning(
+                    "Login blocked: user '{Username}' is already owned by a different {What} " +
+                    "(provider={RegisteredProvider}); login attempted via provider={AttemptedProvider} " +
+                    "subject={Subject}.",
+                    user.Username, bind.MismatchOnProvider ? "provider" : "subject",
+                    bind.PreviousProviderId, providerId, ClaimParser.RedactSubject(sub));
+                throw new SsoDeniedException(
+                    $"User '{user.Username}' is registered to a different OIDC identity. " +
+                    "Use the correct account or contact an administrator.");
         }
 
-        await ApplyDisplayNameAsync(user, displayName, config, providerId).ConfigureAwait(false);
+        if (bind is { Outcome: MapBindOutcome.Rebound, WasIdentityMismatch: true })
+        {
+            _logger.LogInformation(
+                "OIDC audit: decision=migrate-provider provider={Provider} user={User} from={OldProvider}",
+                providerId, user.Username, bind.PreviousProviderId);
+        }
 
-        _logger.LogDebug(
-            "Synced OIDC user: username={Username}, subject={Subject}, provider={Provider}",
-            user.Username, ClaimParser.RedactSubject(sub), providerId);
+        return user;
+    }
 
-        return user.Id;
+    /// The account a link row is for: by id, or by name for rows without one.
+    internal static Jellyfin.Database.Implementations.Entities.User? FindOwner(IUserManager userManager, UserProviderEntry row)
+    {
+        if (Guid.TryParse(row.UserId, out var id))
+        {
+            return userManager.GetUserById(id);
+        }
+
+        return string.IsNullOrWhiteSpace(row.Username) ? null : userManager.GetUserByName(row.Username);
+    }
+
+    /// The accounts whose pending link at this provider waits for this IdP username.
+    internal static IEnumerable<Jellyfin.Database.Implementations.Entities.User> PendingLinkOwners(
+        IUserManager userManager, UserProviderMapStore mapStore, string providerId, string idpUsername)
+    {
+        foreach (var link in mapStore.PendingAdminLinks(providerId))
+        {
+            // A link naming another IdP username can't match, so skip the account lookup.
+            if (!string.IsNullOrEmpty(link.ExpectedUsername)
+                && !string.Equals(link.ExpectedUsername, idpUsername, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var owner = FindOwner(userManager, link);
+            if (owner != null && UserProviderMapStore.IsExpected(link, owner.Username, idpUsername))
+            {
+                yield return owner;
+            }
+        }
     }
 
     public Task ApplyRolesAsync(Guid userId, string[] roles, string providerId)

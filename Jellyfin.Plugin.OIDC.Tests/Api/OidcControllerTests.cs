@@ -1,3 +1,4 @@
+using Jellyfin.Data;
 using System.IdentityModel.Tokens.Jwt;
 using System.Reflection;
 using System.Security.Claims;
@@ -867,6 +868,23 @@ public class OidcControllerTests
         Assert.Equal(["a", "b"], values);
     }
 
+    [Fact]
+    public void GetProviders_HostNamedLikeThePathBase_StillAppendsIt()
+    {
+        _fixture.SetConfiguration(new PluginConfiguration
+        {
+            Providers = [new OidcProviderConfig { ProviderId = "keycloak", DisplayName = "Keycloak", Enabled = true }]
+        });
+        var appHost = Substitute.For<IServerApplicationHost>();
+        appHost.GetSmartApiUrl(Arg.Any<HttpRequest>()).Returns("http://jellyfin");
+        var controller = MakeController(appHost);
+        controller.HttpContext.Request.PathBase = new PathString("/jellyfin");
+
+        var ok = Assert.IsType<OkObjectResult>(controller.GetProviders());
+
+        Assert.Contains("http://jellyfin/jellyfin/sso/OIDC/Start/keycloak", System.Text.Json.JsonSerializer.Serialize(ok.Value));
+    }
+
     // ── CSRF cookie path ───────────────────────────────────────────────────────
 
     [Theory]
@@ -903,23 +921,6 @@ public class OidcControllerTests
         var json = System.Text.Json.JsonSerializer.Serialize(ok.Value);
 
         Assert.Contains("https://jellyfin.local/jellyfin/sso/OIDC/Start/keycloak", json);
-    }
-
-    [Fact]
-    public void GetProviders_HostNamedLikeThePathBase_StillAppendsIt()
-    {
-        _fixture.SetConfiguration(new PluginConfiguration
-        {
-            Providers = [new OidcProviderConfig { ProviderId = "keycloak", DisplayName = "Keycloak", Enabled = true }]
-        });
-        var appHost = Substitute.For<IServerApplicationHost>();
-        appHost.GetSmartApiUrl(Arg.Any<HttpRequest>()).Returns("http://jellyfin");
-        var controller = MakeController(appHost);
-        controller.HttpContext.Request.PathBase = new PathString("/jellyfin");
-
-        var ok = Assert.IsType<OkObjectResult>(controller.GetProviders());
-
-        Assert.Contains("http://jellyfin/jellyfin/sso/OIDC/Start/keycloak", System.Text.Json.JsonSerializer.Serialize(ok.Value));
     }
 
     [Theory]
@@ -1315,6 +1316,7 @@ public class OidcControllerTests
         Username = username,
         DisplayName = username,
         PictureUrl = pictureUrl,
+        Subject = "sub-" + username,
         Roles = []
     };
 
@@ -1506,8 +1508,10 @@ public class OidcControllerTests
     {
         var stateManager = new StateManager(NullLogger<StateManager>.Instance);
         var token = stateManager.StoreAuthorizedSession(MakeQcSession(username: "alice", providerId: "keycloak"));
-        var (userManager, _) = MakeSyncableUser("alice", "keycloak");
+        var (userManager, user) = MakeSyncableUser("alice", "keycloak");
+        userManager.GetUserById(user.Id).Returns(user);
         ConfigureForSyncableUser("alice", "keycloak");
+        _fixture.Plugin.Configuration.ManageUserPolicy = false;
         var quickConnect = Substitute.For<IQuickConnect>();
         quickConnect.IsEnabled.Returns(true);
         quickConnect.AuthorizeRequest(Arg.Any<Guid>(), "999999").Returns(Task.FromResult(false));
@@ -1521,9 +1525,8 @@ public class OidcControllerTests
 
         Assert.IsType<BadRequestObjectResult>(rejected);
         Assert.IsType<OkObjectResult>(accepted);
-        // SyncUserAsync resolves the user via GetUserByName exactly once - the retry reused the
-        // cached SyncedUserId instead of re-provisioning + re-applying RBAC.
-        userManager.Received(1).GetUserByName("alice");
+        // The retry re-checks the sign-in but never provisions again.
+        await userManager.DidNotReceive().CreateUserAsync(Arg.Any<string>());
     }
 
     [Fact]
@@ -1626,5 +1629,4 @@ public class OidcControllerTests
 
         Assert.Contains("https://custom.server/sso/OIDC/Start/keycloak", System.Text.Json.JsonSerializer.Serialize(ok.Value));
     }
-
 }

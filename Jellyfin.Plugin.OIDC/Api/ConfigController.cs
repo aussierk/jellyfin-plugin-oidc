@@ -1,11 +1,15 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Duende.IdentityModel.Client;
+using Jellyfin.Plugin.OIDC.Configuration;
 using Jellyfin.Plugin.OIDC.Services;
 using MediaBrowser.Common.Api;
+using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Globalization;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 
@@ -23,6 +27,7 @@ public class ConfigController : ControllerBase
     private readonly ILocalizationManager _localization;
     private readonly OidcProtocolService _protocol;
     private readonly UserProviderMapStore _mapStore;
+    private readonly IUserManager _userManager;
     private readonly ILogger<ConfigController> _logger;
 
     public ConfigController(
@@ -30,12 +35,14 @@ public class ConfigController : ControllerBase
         ILocalizationManager localization,
         OidcProtocolService protocol,
         UserProviderMapStore mapStore,
+        IUserManager userManager,
         ILogger<ConfigController> logger)
     {
         _rbacService = rbacService;
         _localization = localization;
         _protocol = protocol;
         _mapStore = mapStore;
+        _userManager = userManager;
         _logger = logger;
     }
 
@@ -82,6 +89,109 @@ public class ConfigController : ControllerBase
         });
     }
 
+    /// Links the admin can remove: unclaimed ones, and those an administrator created.
+    [HttpGet("IdentityMap")]
+    public ActionResult GetLinks()
+        => Ok(_mapStore.Snapshot()
+            .Where(UserProviderMapStore.IsRemovableLink)
+            .Select(e => new
+            {
+                e.UserId,
+                Username = UserSyncService.FindOwner(_userManager, e)?.Username ?? e.Username,
+                e.ProviderId,
+                e.ExpectedUsername,
+                Claimed = !string.IsNullOrEmpty(e.Subject),
+                e.AdminLinked
+            })
+            .ToList());
+
+    /// Lets the next sign-in with the expected (else account) username at this provider claim the
+    /// account, replacing any identity it is linked to now.
+    [HttpPost("IdentityMap")]
+    public ActionResult CreateLink([FromBody] IdentityLinkRequest request)
+    {
+        var provider = OidcPlugin.CurrentConfig.FindProvider(request.ProviderId);
+        if (provider == null)
+        {
+            return BadRequest("Unknown provider. Save the provider before linking accounts to it.");
+        }
+
+        // GetUserById throws on an empty id.
+        var user = request.UserId == Guid.Empty ? null : _userManager.GetUserById(request.UserId);
+        if (user == null)
+        {
+            return BadRequest("Unknown user.");
+        }
+
+        var expected = request.ExpectedUsername?.Trim() ?? string.Empty;
+
+        // One lock from the checks to the write, so two requests can't both pass them.
+        return _mapStore.Atomically(() => AddLink(request, user, provider, expected));
+    }
+
+    private ActionResult AddLink(
+        IdentityLinkRequest request, Jellyfin.Database.Implementations.Entities.User user,
+        OidcProviderConfig provider, string expected)
+    {
+        var known = _mapStore.LastIdpUsername(user.Id, provider.ProviderId);
+        if (expected.Length == 0 && known != null && !string.Equals(known, user.Username, StringComparison.OrdinalIgnoreCase))
+        {
+            // Blank would wait for a name the IdP doesn't send, so make the admin choose.
+            return StatusCode(StatusCodes.Status428PreconditionRequired, new { IdpUsername = known });
+        }
+
+        var name = expected.Length > 0 ? expected : user.Username;
+        var taken = UserSyncService.PendingLinkOwners(_userManager, _mapStore, provider.ProviderId, name)
+            .Any(owner => owner.Id != user.Id);
+        if (taken)
+        {
+            return UnprocessableEntity("Another pending link at this provider already expects that username.");
+        }
+
+        if (!request.Replace)
+        {
+            var replaced = _mapStore.LinkReplacedBy(provider.ProviderId, user.Id, user.Username);
+            var movesFrom = _mapStore.IdentitiesNamed(provider.ProviderId, name, user.Id, user.Username)
+                .Select(e => UserSyncService.FindOwner(_userManager, e)?.Username)
+                .FirstOrDefault(owner => owner != null);
+            if (replaced != null || movesFrom != null)
+            {
+                return Conflict(new { Replaces = replaced?.ProviderId, MovesFrom = movesFrom, IdpUsername = name });
+            }
+        }
+
+        _mapStore.ReplaceWithLink(new UserProviderEntry
+        {
+            Username = user.Username,
+            ProviderId = provider.ProviderId,
+            UserId = user.Id.ToString(),
+            ExpectedUsername = expected,
+            AdminLinked = true
+        });
+        _logger.LogWarning(
+            "OIDC audit: decision=admin-link actor={Actor} user={User} provider={Provider}",
+            User?.Identity?.Name, user.Username, provider.ProviderId);
+
+        return NoContent();
+    }
+
+    [HttpDelete("IdentityMap")]
+    public ActionResult DeleteLink(
+        [FromQuery] string? providerId = null, [FromQuery] string? userId = null, [FromQuery] string? username = null)
+    {
+        // Optional because old rows can have no provider; empty matches only those.
+        if (!_mapStore.RemoveLink(providerId ?? string.Empty, userId, username))
+        {
+            return NotFound();
+        }
+
+        _logger.LogWarning(
+            "OIDC audit: decision=admin-unlink actor={Actor} user={User} provider={Provider}",
+            User?.Identity?.Name, string.IsNullOrEmpty(userId) ? username : userId, providerId);
+
+        return NoContent();
+    }
+
     [HttpPost("TestProvider")]
     public async Task<ActionResult> TestProvider([FromBody] ProviderTestRequest request)
     {
@@ -124,6 +234,18 @@ public class ConfigController : ControllerBase
             UnsupportedRequestedScopes = OidcProtocolService.MissingScopes(disco, request.Scopes)
         });
     }
+}
+
+public class IdentityLinkRequest
+{
+    public Guid UserId { get; set; }
+    public string ProviderId { get; set; } = string.Empty;
+
+    /// Confirms discarding the account's current link, or moving a sign-in off another account.
+    public bool Replace { get; set; }
+
+    /// The username the IdP sends for this person; blank means the account name.
+    public string? ExpectedUsername { get; set; }
 }
 
 public class ProviderTestRequest
