@@ -43,13 +43,24 @@ public class UserSyncService
     }
 
     /// Ensures the Jellyfin user exists and is bound to this identity, resolving by sub, then verified email, then username.
-    public async Task<Guid> SyncUserAsync(
+    public Task<Guid> SyncUserAsync(
         string username,
         string? displayName,
         string? subject,
         string? email,
         bool emailVerified,
         string providerId)
+        => SyncAsync(username, displayName, subject, email, emailVerified, providerId, onlyUserId: null);
+
+    // With onlyUserId set, any other outcome is refused before anything is written or created.
+    private async Task<Guid> SyncAsync(
+        string username,
+        string? displayName,
+        string? subject,
+        string? email,
+        bool emailVerified,
+        string providerId,
+        Guid? onlyUserId)
     {
         if (string.IsNullOrWhiteSpace(username))
         {
@@ -92,7 +103,7 @@ public class UserSyncService
             // One lock from the first lookup to the write, so an administrator's change can't land
             // between deciding which account wins and binding it.
             user = _mapStore.Atomically(
-                () => SignInExisting(config, providerId, sub, username, mail, emailVerified));
+                () => SignInExisting(config, providerId, sub, username, mail, emailVerified, onlyUserId));
 
             if (user == null)
             {
@@ -151,10 +162,21 @@ public class UserSyncService
         return user.Id;
     }
 
+    /// For a retry of an already-synced session: every account check again, without creating or
+    /// switching accounts, because an administrator can change either in between.
+    public Task ConfirmAsync(
+        Guid userId, string username, string? displayName, string? subject, string? email, bool emailVerified, string providerId)
+        => string.IsNullOrWhiteSpace(subject)
+            ? throw Unconfirmed()
+            : SyncAsync(username, displayName, subject, email, emailVerified, providerId, userId);
+
+    private static SsoDeniedException Unconfirmed() => new("Your sign-in could not be confirmed. Sign in again.");
+
     /// Decides which account this identity signs in to, checks it may, and binds it. Returns null
     /// when a new account should be created. Call inside the map's lock.
     private Jellyfin.Database.Implementations.Entities.User? SignInExisting(
-        PluginConfiguration config, string providerId, string sub, string username, string mail, bool emailVerified)
+        PluginConfiguration config, string providerId, string sub, string username, string mail, bool emailVerified,
+        Guid? onlyUserId)
     {
         // An administrator's pending link outranks whatever this identity resolved to before.
         var claimant = sub.Length > 0
@@ -217,6 +239,11 @@ public class UserSyncService
         }
 
         user ??= _userManager.GetUserByName(username);
+
+        if (onlyUserId != null && user?.Id != onlyUserId)
+        {
+            throw Unconfirmed();
+        }
 
         if (user == null)
         {

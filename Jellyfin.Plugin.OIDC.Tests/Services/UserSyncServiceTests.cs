@@ -1196,6 +1196,34 @@ public class UserSyncServiceTests
     }
 
     [Fact]
+    public async Task Confirm_WhenANewLinkNamesAnotherAccount_RefusesAndChangesNothing()
+    {
+        var mine = MakeOidcUser("alice");
+        var other = MakeOidcUser("other");
+        var userManager = ConfigureLinkingAndManagerFor(mine, other);
+        _fixture.MapStore.Upsert(Bound(mine, "sub-1"));
+        _fixture.MapStore.Upsert(PendingLink(other, expected: "alice"));
+        var before = Rows();
+
+        await Assert.ThrowsAsync<SsoDeniedException>(
+            () => MakeService(userManager).ConfirmAsync(mine.Id, "alice", null, "sub-1", null, false, "keycloak"));
+
+        Assert.Equal(before, Rows());
+    }
+
+    [Fact]
+    public async Task Confirm_WhenNoAccountWouldBeFound_DoesNotCreateOne()
+    {
+        var mine = MakeOidcUser("renamed");
+        var userManager = ConfigureLinkingAndManagerFor(mine);
+
+        await Assert.ThrowsAsync<SsoDeniedException>(
+            () => MakeService(userManager).ConfirmAsync(mine.Id, "alice", null, "sub-1", null, false, "keycloak"));
+
+        await userManager.DidNotReceive().CreateUserAsync(Arg.Any<string>());
+    }
+
+    [Fact]
     public async Task BlankPendingLink_IsNotClaimedByAnotherNameThroughEmail()
     {
         var john = MakeOidcUser("John");

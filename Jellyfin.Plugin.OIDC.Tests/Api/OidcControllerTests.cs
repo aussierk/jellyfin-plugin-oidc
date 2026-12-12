@@ -1327,15 +1327,31 @@ public class OidcControllerTests
     private static (IUserManager UserManager, User User) MakeSyncableUser(string username, string providerId)
     {
         var user = new User(username, OidcAuthProviderId, "PasswordResetProviderId");
-        var userManager = Substitute.For<IUserManager>();
-        userManager.GetUserByName(username).Returns(user);
-        return (userManager, user);
+        return (TestUsers.ManagerFor(user), user);
+    }
+
+    // A synced alice whose first Quick Connect code was rejected, so the next attempt is a retry.
+    private async Task<(IUserManager UserManager, User User, IQuickConnect QuickConnect, OidcController Controller, string Token, StateManager StateManager)>
+        SetUpFailedFirstAttempt(AuthorizedSession session)
+    {
+        var stateManager = new StateManager(NullLogger<StateManager>.Instance);
+        var token = stateManager.StoreAuthorizedSession(session)!;
+        var (userManager, user) = MakeSyncableUser("alice", "keycloak");
+        ConfigureForSyncableUser("alice", "keycloak");
+        _fixture.Plugin.Configuration.ManageUserPolicy = false;
+        var quickConnect = Substitute.For<IQuickConnect>();
+        quickConnect.IsEnabled.Returns(true);
+        quickConnect.AuthorizeRequest(Arg.Any<Guid>(), "999999").Returns(Task.FromResult(false));
+        var controller = MakeController(stateManager: stateManager, userManager: userManager, quickConnect: quickConnect);
+        await controller.QuickConnectAuthorize("keycloak", new QuickConnectAuthorizeRequest { Token = token, Code = "999999" });
+        return (userManager, user, quickConnect, controller, token, stateManager);
     }
 
     private void ConfigureForSyncableUser(string username, string providerId) =>
         _fixture.SetConfiguration(new PluginConfiguration
         {
             AutoCreateUsers = true,
+            ManageUserPolicy = false, // these tests are about the account, not its roles
             UserProviderMap = [new UserProviderEntry { Username = username, ProviderId = providerId }],
             Providers = [new OidcProviderConfig { ProviderId = providerId, Enabled = true }]
         });
@@ -1508,8 +1524,7 @@ public class OidcControllerTests
     {
         var stateManager = new StateManager(NullLogger<StateManager>.Instance);
         var token = stateManager.StoreAuthorizedSession(MakeQcSession(username: "alice", providerId: "keycloak"));
-        var (userManager, user) = MakeSyncableUser("alice", "keycloak");
-        userManager.GetUserById(user.Id).Returns(user);
+        var (userManager, _) = MakeSyncableUser("alice", "keycloak");
         ConfigureForSyncableUser("alice", "keycloak");
         _fixture.Plugin.Configuration.ManageUserPolicy = false;
         var quickConnect = Substitute.For<IQuickConnect>();
@@ -1526,6 +1541,52 @@ public class OidcControllerTests
         Assert.IsType<BadRequestObjectResult>(rejected);
         Assert.IsType<OkObjectResult>(accepted);
         // The retry re-checks the sign-in but never provisions again.
+        await userManager.DidNotReceive().CreateUserAsync(Arg.Any<string>());
+    }
+
+    [Theory]
+    [InlineData("link removed")]
+    [InlineData("disabled")]
+    [InlineData("deleted")]
+    [InlineData("no subject")]
+    [InlineData("no longer admitted")]
+    [InlineData("role removed")]
+    public async Task QuickConnectAuthorize_RetryAfterAccessChanged_DoesNotAuthorize(string change)
+    {
+        var session = change == "no subject"
+            ? new AuthorizedSession { ProviderId = "keycloak", Username = "alice", Roles = [] }
+            : MakeQcSession();
+        var (userManager, user, quickConnect, controller, token, _) = await SetUpFailedFirstAttempt(session);
+
+        switch (change)
+        {
+            case "link removed":
+                _fixture.MapStore.ReplaceWithLink(new UserProviderEntry
+                {
+                    Username = "alice", ProviderId = "keycloak", UserId = user.Id.ToString(), AdminLinked = true,
+                    ExpectedUsername = "someone-else"
+                });
+                break;
+            case "disabled":
+                user.SetPermission(Jellyfin.Database.Implementations.Enums.PermissionKind.IsDisabled, true);
+                break;
+            case "deleted":
+                userManager.GetUserById(user.Id).Returns((User?)null);
+                userManager.GetUserByName("alice").Returns((User?)null);
+                break;
+            case "no longer admitted":
+                _fixture.Plugin.Configuration.AllowedGroups = ["staff"];
+                break;
+            case "role removed":
+                _fixture.Plugin.Configuration.ManageUserPolicy = true;
+                break;
+        }
+
+        var result = await controller.QuickConnectAuthorize(
+            "keycloak", new QuickConnectAuthorizeRequest { Token = token!, Code = "123456" });
+
+        Assert.IsNotType<OkObjectResult>(result);
+        await quickConnect.DidNotReceive().AuthorizeRequest(Arg.Any<Guid>(), "123456");
         await userManager.DidNotReceive().CreateUserAsync(Arg.Any<string>());
     }
 
@@ -1628,5 +1689,19 @@ public class OidcControllerTests
         var ok = Assert.IsType<OkObjectResult>(controller.GetProviders());
 
         Assert.Contains("https://custom.server/sso/OIDC/Start/keycloak", System.Text.Json.JsonSerializer.Serialize(ok.Value));
+    }
+
+    [Fact]
+    public async Task QuickConnectAuthorize_ServerErrorOnRetry_KeepsTheSession()
+    {
+        var (userManager, user, _, controller, token, stateManager) = await SetUpFailedFirstAttempt(MakeQcSession());
+        userManager.GetUserById(user.Id).Returns<User?>(_ => throw new InvalidOperationException("database"));
+        userManager.GetUserByName("alice").Returns<User?>(_ => throw new InvalidOperationException("database"));
+
+        var result = await controller.QuickConnectAuthorize(
+            "keycloak", new QuickConnectAuthorizeRequest { Token = token!, Code = "123456" });
+
+        Assert.Equal(500, Assert.IsType<ObjectResult>(result).StatusCode);
+        Assert.NotNull(stateManager.PeekAuthorizedSession(token!));
     }
 }

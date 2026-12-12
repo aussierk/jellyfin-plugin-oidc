@@ -132,7 +132,7 @@ public sealed class LoginFlowService
             _logger.LogWarning(
                 "OIDC audit: decision=deny provider={Provider} subject={Subject} user={User} reason=admission-{Reason}",
                 providerId, ClaimParser.RedactSubject(identity.Subject), identity.Username, admissionDenied);
-            return CallbackOutcome.Failure(400, "Your account is not permitted to sign in to this server.");
+            return CallbackOutcome.Failure(400, AdmissionService.DeniedMessage);
         }
 
         _logger.LogInformation(
