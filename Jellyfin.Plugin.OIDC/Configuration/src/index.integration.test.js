@@ -53,6 +53,7 @@ function installJellyfinGlobals(config) {
         getNamedConfiguration: vi.fn(() => Promise.resolve({})),
         updateNamedConfiguration: vi.fn(() => Promise.resolve({})),
         ajax: vi.fn(() => Promise.resolve({ Success: false, Error: 'not used in these tests' })),
+        getUsers: vi.fn(() => Promise.resolve([{ Id: 'u1', Name: 'alice' }])),
         serverAddress: () => 'https://jellyfin.test'
     };
     global.Dashboard = {
@@ -192,4 +193,164 @@ describe('index.js default export (full page controller)', () => {
         expect(savedConfig.Providers).toHaveLength(1);
         expect(Dashboard.alert).not.toHaveBeenCalled();
     });
+
+    async function openLinks(links = () => Promise.resolve([])) {
+        installJellyfinGlobals(makeConfig({ Providers: [{ ProviderId: 'keycloak', DisplayName: 'Keycloak' }] }));
+        const getJSON = ApiClient.getJSON;
+        ApiClient.getJSON = vi.fn((url) => url.includes('Config/IdentityMap') ? links() : getJSON(url));
+        initPage(view);
+        view.dispatchEvent(new Event('viewshow'));
+        await flushMicrotasks();
+    }
+
+    async function linkAccount(expected) {
+        view.querySelector('#linkUser').value = 'u1';
+        view.querySelector('#linkProvider').value = 'keycloak';
+        if (expected) view.querySelector('#linkExpectedUsername').value = expected;
+        view.querySelector('#btnLinkAccount').click();
+        await flushMicrotasks();
+    }
+
+    it('links the chosen account to the chosen provider and lists pending links', async () => {
+        await openLinks(() => Promise.resolve([{ Username: 'alice', ProviderId: 'keycloak', Claimed: false, AdminLinked: true }]));
+        await linkAccount();
+
+        const post = ApiClient.ajax.mock.calls[0][0];
+        expect(post.type).toBe('POST');
+        expect(JSON.parse(post.data)).toEqual({ UserId: 'u1', ProviderId: 'keycloak', Replace: false });
+        expect(view.querySelector('#linkPendingList').textContent).toContain('alice');
+
+        view.querySelector('[data-unlink-user]').click();
+        await flushMicrotasks();
+
+        expect(ApiClient.ajax.mock.calls[1][0].url)
+            .toBe('https://jellyfin.test/sso/OIDC/Config/IdentityMap?providerId=keycloak&username=alice');
+    });
+
+    it('sends the IdP username, and removes a link by user id', async () => {
+        await openLinks(() => Promise.resolve([{
+            UserId: 'u1', Username: 'John Doe', ProviderId: 'keycloak', ExpectedUsername: 'jdoe',
+            Claimed: false, AdminLinked: true
+        }]));
+        await linkAccount(' jdoe ');
+
+        expect(JSON.parse(ApiClient.ajax.mock.calls[0][0].data).ExpectedUsername).toBe('jdoe');
+        expect(view.querySelector('#linkExpectedUsername').value).toBe('');
+        expect(view.querySelector('#linkPendingList').textContent).toContain('as jdoe');
+
+        view.querySelector('[data-unlink-user]').click();
+        await flushMicrotasks();
+
+        expect(ApiClient.ajax.mock.calls[1][0].url)
+            .toBe('https://jellyfin.test/sso/OIDC/Config/IdentityMap?providerId=keycloak&userId=u1');
+    });
+
+    it('fills in the IdP username the server already knows', async () => {
+        await openLinks();
+        ApiClient.ajax = vi.fn(() => Promise.reject({ status: 428, json: () => Promise.resolve({ IdpUsername: 'jdoe' }) }));
+        await linkAccount();
+
+        expect(view.querySelector('#linkExpectedUsername').value).toBe('jdoe');
+        expect(Dashboard.alert).toHaveBeenCalledWith(expect.stringContaining('jdoe'));
+    });
+
+    it('forgets the IdP username when another account or provider is picked', async () => {
+        await openLinks();
+        const box = view.querySelector('#linkExpectedUsername');
+
+        for (const id of ['#linkUser', '#linkProvider']) {
+            box.value = 'jdoe';
+            view.querySelector(id).dispatchEvent(new Event('change'));
+            expect(box.value).toBe('');
+        }
+    });
+
+    it('does not fill in a suggestion for a selection that has moved on', async () => {
+        await openLinks();
+        ApiClient.ajax = vi.fn(() => Promise.reject({ status: 428, json: () => Promise.resolve({ IdpUsername: 'jdoe' }) }));
+
+        view.querySelector('#linkUser').value = 'u1';
+        view.querySelector('#linkProvider').value = 'keycloak';
+        view.querySelector('#btnLinkAccount').click();
+        view.querySelector('#linkUser').value = '';
+        await flushMicrotasks();
+
+        expect(view.querySelector('#linkExpectedUsername').value).toBe('');
+        expect(Dashboard.alert).not.toHaveBeenCalled();
+    });
+
+    it('explains a refused IdP username', async () => {
+        await openLinks();
+        ApiClient.ajax = vi.fn(() => Promise.reject({ status: 422 }));
+        await linkAccount();
+
+        expect(Dashboard.alert).toHaveBeenCalledWith(expect.stringContaining('already waiting'));
+    });
+
+    it('asks before replacing an existing identity, then resends with Replace', async () => {
+        await openLinks();
+        ApiClient.ajax = vi.fn()
+            .mockImplementationOnce(() => Promise.reject({
+                status: 409, json: () => Promise.resolve({ Replaces: 'old-idp', MovesFrom: 'samuel', IdpUsername: 'sam' })
+            }))
+            .mockImplementation(() => Promise.resolve());
+        await linkAccount();
+
+        const asked = window.confirm.mock.calls[0][0];
+        expect(asked).toContain('old-idp');
+        expect(asked).toContain('samuel');
+        expect(JSON.parse(ApiClient.ajax.mock.calls[1][0].data).Replace).toBe(true);
+    });
+
+    it('reloads the list when the link to change is already gone', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        await openLinks(() => Promise.resolve([{ UserId: 'u1', Username: 'alice', ProviderId: 'keycloak', AdminLinked: true }]));
+        ApiClient.ajax = vi.fn(() => Promise.reject({ status: 404 }));
+        ApiClient.getJSON.mockClear();
+        view.querySelector('[data-unlink-user]').click();
+        await flushMicrotasks();
+
+        expect(ApiClient.getJSON).toHaveBeenCalled();
+    });
+
+    it('leaves a link alone when removal is not confirmed', async () => {
+        await openLinks(() => Promise.resolve([{ UserId: 'u1', Username: 'alice', ProviderId: 'keycloak', AdminLinked: true }]));
+        window.confirm.mockReturnValue(false);
+
+        view.querySelector('[data-unlink-user]').click();
+        await flushMicrotasks();
+
+        expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("Remove alice's link to keycloak?"));
+        expect(ApiClient.ajax).not.toHaveBeenCalled();
+    });
+
+    it('says what is missing, then reports the link it made', async () => {
+        await openLinks();
+        const status = view.querySelector('#linkStatus');
+        const button = view.querySelector('#btnLinkAccount');
+
+        button.click();
+        expect(status.textContent).toBe('Choose a user and a provider.');
+        expect(ApiClient.ajax).not.toHaveBeenCalled();
+
+        view.querySelector('#linkUser').value = 'u1';
+        view.querySelector('#linkProvider').value = 'keycloak';
+        button.click();
+        expect(button.disabled).toBe(true);
+        await flushMicrotasks();
+
+        expect(button.disabled).toBe(false);
+        expect(status.textContent).toContain('will be linked at their next sign-in');
+    });
+
+    it.each([
+        ['there are no links', () => Promise.resolve([]), 'No links yet'],
+        ['loading fails', () => Promise.reject(new Error('down')), "Couldn't load links"]
+    ])('says so when %s', async (_, links, message) => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        await openLinks(links);
+
+        expect(view.querySelector('#linkPendingList').textContent).toContain(message);
+    });
+
 });

@@ -13,7 +13,8 @@ with significant hardening. None of the items below are present upstream.
 | Access token validation | No signature check on the access token used for role extraction | Signature-validated; per-provider toggle for non-JWT access tokens |
 | Discovery endpoint hijacking | Not validated | TOFU endpoint pinning; **Test Connection** verifies and pins the expected endpoints before first login, eliminating the first-use trust window |
 | Cross-provider account takeover | No isolation | Each account is bound to the provider that created it; other providers cannot authenticate as that user |
-| Local account takeover | OIDC silently takes over local accounts | Blocked by default; opt-in migration required |
+| Upgraded identity rows | n/a | A row saved before identities were keyed on `sub` lets the first sign-in with that username at that provider claim the account, **except an administrator's**, which needs an account link. Remove any you don't expect under **Link Existing Accounts** |
+| Local account takeover | OIDC silently takes over local accounts | Blocked by default; needs an administrator's account link or opt-in migration |
 | `redirect_uri` behind reverse proxies | `Request.Host` - fails behind proxies | `IServerApplicationHost.GetSmartApiUrl()` - honours Jellyfin's Published Server URLs |
 | Callback page framing | No protection | `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'` |
 | Memory exhaustion DoS | Unbounded pending state store | Hard cap (500 pending states, 200 sessions, 5000 tracked sessions); returns 503 when full |

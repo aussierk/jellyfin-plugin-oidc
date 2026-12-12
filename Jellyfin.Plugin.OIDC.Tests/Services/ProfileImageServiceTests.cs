@@ -36,7 +36,6 @@ public class ProfileImageServiceTests
         HttpMessageHandler handler)
     {
         var userManager = Substitute.For<IUserManager>();
-        userManager.UpdateUserAsync(Arg.Any<User>()).Returns(Task.CompletedTask);
         userManager.ClearProfileImageAsync(Arg.Any<User>()).Returns(Task.CompletedTask);
 
         var providerManager = Substitute.For<IProviderManager>();

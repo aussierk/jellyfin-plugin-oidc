@@ -11,6 +11,12 @@ When a user completes SSO for the first time, the plugin (`UserSyncService.SyncU
 
 The match is by **exact username**. Case sensitivity follows whatever `IUserManager.GetUserByName` does in your Jellyfin version (currently case-insensitive in Jellyfin 12).
 
+**Administrator accounts are never matched by username**, including by rows saved before an
+upgrade. Before relying on SSO, [link](CONFIGURATION.md#linking-an-existing-account) each
+administrator account under **Link Existing Accounts** (sign in with a password to do so), unless
+it has already signed in through SSO since identities were keyed on `sub`. If no administrator
+can sign in, see [Locked out of every admin account?](CONFIGURATION.md#linking-an-existing-account)
+
 ## What gets preserved
 
 - Watch history (resume positions, played status)
@@ -76,9 +82,9 @@ The General settings tab exposes two migration options that default to **off**:
 
 ### Migrate local users to SSO (MigrateLocalUsers)
 
-When enabled, the first time an existing local-password user successfully logs in via SSO their `AuthenticationProviderId` is automatically switched to `OidcAuthProvider`. This prevents them from continuing to use their old Jellyfin password.
+When enabled, the first time an existing local-password user successfully logs in via SSO their `AuthenticationProviderId` is automatically switched to `OidcAuthProvider`. This prevents them from continuing to use their old Jellyfin password. An account that already has an identity row for another provider or subject (for example after switching IdPs) is refused rather than migrated: [link](CONFIGURATION.md#linking-an-existing-account) it.
 
-When disabled (default), existing users can still log in via SSO and have RBAC applied, but their password login remains active. You can disable it manually in the Jellyfin dashboard after migration if needed.
+When disabled (default), a local account can use SSO only once it is [linked](CONFIGURATION.md#linking-an-existing-account) to the provider. It gets RBAC applied and keeps its password login.
 
 ### Sync display name from OIDC token (per-provider `SyncDisplayName`)
 
@@ -116,14 +122,14 @@ Tick it only for a provider you fully control. With it off, the option has no ef
 provider (logins still work, they just won't auto-link).
 
 Two protections are unconditional: an **administrator** account can only be matched by OIDC
-subject (never by email or username), and an account already bound to one OIDC identity is
+subject or an explicit [link](CONFIGURATION.md#linking-an-existing-account) (never by email or a bare username), and an account already bound to one OIDC identity is
 never automatically repointed onto a **different** Jellyfin user.
 
 ## Caveats
 
 ### Duplicate accounts on username mismatch
 
-If a user logs in via SSO before you've aligned usernames, the plugin will create a **second** Jellyfin user with the OIDC username, and the old account's data will not be visible to the new one. To recover, delete the new (empty) account and re-align the names before retrying.
+If a user logs in via SSO before you've aligned usernames, the plugin will create a **second** Jellyfin user with the OIDC username, and the old account's data will not be visible to the new one. To recover, delete the new (empty) account and re-align the names before retrying, or [link](CONFIGURATION.md#linking-an-existing-account) the old account with that IdP username.
 
 ### Disabled users are blocked from SSO login
 
@@ -131,4 +137,4 @@ If a Jellyfin admin disables a user account, that user cannot log in via SSO - t
 
 ### Password login for non-migrated users
 
-If **Migrate local users to SSO** is off (the default), existing local users who authenticate via SSO retain their Jellyfin password login. Their password can be disabled manually via Dashboard → Users → user → Password, or removed via the Jellyfin API after migration is complete.
+If **Migrate local users to SSO** is off (the default), [linked](CONFIGURATION.md#linking-an-existing-account) local users who authenticate via SSO retain their Jellyfin password login. Unlinked local accounts are refused SSO.

@@ -109,6 +109,18 @@ public class UserProviderEntry
     /// restart (in-memory session table gone) can still resolve the user.
     /// </summary>
     public string LogoutSid { get; set; } = string.Empty;
+
+    /// Set by an administrator's link; lets a local account sign in without being migrated.
+    public bool AdminLinked { get; set; }
+
+    /// Username the IdP sent at the last sign-in; it can differ from the account name.
+    public string IdpUsername { get; set; } = string.Empty;
+
+    /// IdP username a pending link waits for, when it differs from the account name.
+    public string ExpectedUsername { get; set; } = string.Empty;
+
+    /// Removed by an administrator: the identity is denied, and the account can't be claimed by username.
+    public bool Revoked { get; set; }
 }
 
 public class OidcProviderConfig
