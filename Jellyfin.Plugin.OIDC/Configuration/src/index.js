@@ -12,6 +12,7 @@ import { DEFAULT_BUTTON_COLOR, PROVIDER_PRESETS, renderProviders, collectProvide
 import { renderRoleMappings, renderDefaultRoleOptions, collectRoleMappings, addLibChip } from './roles.js';
 import { updateRbacManagementUi, updateEmailAllowlistUi } from './uiToggles.js';
 import { testProvider } from './testConnection.js';
+import { loadLinks, wireLinks } from './links.js';
 import { STRINGS, applyStrings } from './strings.js';
 
 function autogrowTextarea(el) {
@@ -28,13 +29,17 @@ export default function (view) {
     window.addEventListener('beforeunload', beforeUnloadGuard);
 
     // Any field edit marks the form dirty. Programmatic assignments don't emit input/change, so they don't.
+    // [data-nodirty] sections act immediately and aren't part of what Save writes.
+    function isFormField(e) { return !e.target.closest('[data-nodirty]'); }
     view.addEventListener('input', function (e) {
+        if (!isFormField(e)) return;
         setDirty(true);
         if (e.target && e.target.classList && e.target.classList.contains('oidc-autogrow')) autogrowTextarea(e.target);
         // keep the Default Role dropdown in step with unsaved role renames
         if (e.target && e.target.id && e.target.id.indexOf('role_name_') === 0) renderDefaultRoleOptions(view);
     }, true);
-    view.addEventListener('change', function () { setDirty(true); }, true);
+    view.addEventListener('change', function (e) { if (isFormField(e)) setDirty(true); }, true);
+    wireLinks(view);
     view.querySelector('#manageUserPolicy').addEventListener('change', function () { updateRbacManagementUi(view); });
     view.querySelector('#requireVerifiedEmail').addEventListener('change', function () { updateEmailAllowlistUi(view); });
 
@@ -101,6 +106,7 @@ export default function (view) {
             autogrowTextarea(view.querySelector('#loginSubtitle'));
             sval(view, 'serverBaseUrl', cfg.ServerBaseUrl || '');
             loadBrandingSnippet(view);
+            loadLinks(view, cfg.Providers);
             setDirty(false);
             alignSaveBar();
             Dashboard.hideLoadingMsg();
@@ -260,6 +266,7 @@ export default function (view) {
             return syncBranding(view);
         }).then(function () {
             loadBrandingSnippet(view);
+            loadLinks(view, cfg.Providers);
             setDirty(false);
             Dashboard.hideLoadingMsg();
         }).catch(function (err) {

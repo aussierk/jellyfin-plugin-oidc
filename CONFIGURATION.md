@@ -222,7 +222,7 @@ Go to the **General** tab and configure:
 |-------------------------------------|---------|-------------|
 | Auto-create users                   | On      | Create a Jellyfin account on first SSO login |
 | Fallback role (Role Mappings tab)   | -       | Role applied when no IdP role matches a mapping; login is denied if neither a role nor a valid fallback matches |
-| Migrate local users to SSO          | Off     | Switch existing password accounts to SSO auth on first SSO login. Matched by username - see [Account matching](#account-matching-and-linking) |
+| Migrate local users to SSO          | Off     | Switch existing password accounts to SSO auth on first SSO login. Matched by username; an account that already has an identity row for another provider or subject is refused until an administrator [links](#linking-an-existing-account) it. See [Account matching](#account-matching-and-linking) |
 | Link existing users by verified email | Off   | On first login from a **Trusted for email-based account linking** provider, bind to an existing account whose stored verified email matches. See [Account matching](#account-matching-and-linking) |
 | Sync display name (per provider)    | Off     | Rename the Jellyfin account to match the Display Name Claim on each login (sanitised; identity is keyed on the OIDC subject so this is safe) |
 | Access allowlist (Role Mappings)    | empty   | Groups permitted to sign in at all (matched against the role claim); empty admits everyone who authenticates |
@@ -235,17 +235,21 @@ Go to the **General** tab and configure:
 
 On each login the plugin resolves the Jellyfin account in this order:
 
-1. **OIDC subject** (`sub`) - the stable identity key. A returning user always matches here.
-   This is the only path that may resolve to an **administrator** account.
-2. **Verified email** - only if *Link existing users by verified email* is on **and** the
+1. **Administrator's link** - an account [linked](#linking-an-existing-account) to the provider
+   and not yet claimed, waiting for this IdP username. It outranks the steps below.
+2. **OIDC subject** (`sub`) - the stable identity key. A returning user always matches here.
+   This and an administrator's link are the only paths that may resolve to an **administrator**
+   account. An identity whose link was removed is denied.
+3. **Verified email** - only if *Link existing users by verified email* is on **and** the
    login comes from a provider marked **Trusted for email-based account linking**. Both the
    incoming `email_verified` claim and the account's stored email must be verified. Never
    binds to an administrator, and never repoints an account already bound to a different
    OIDC identity onto a different Jellyfin user.
-3. **Username** - a plain `preferred_username` match against an existing account. If that
-   account is local, it is only adopted when *Migrate local users to SSO* is on. Never binds
-   to an administrator (admins must match by subject).
-4. Otherwise a new account is created (if *Auto-create users* is on), else the login is denied.
+4. **Username** - a plain `preferred_username` match against an existing account. If that
+   account is local and not linked, it is only adopted when *Migrate local users to SSO* is on.
+   An account bound to another identity, or whose link was removed, is refused. Never binds to
+   an administrator.
+5. Otherwise a new account is created (if *Auto-create users* is on), else the login is denied.
 
 **A verified email is only as trustworthy as the IdP asserting it.** Many IdPs let a user set
 or change their own email address, so `email_verified: true` from such a provider does not
@@ -256,8 +260,61 @@ simply has no effect for that provider - logins still work, they just won't auto
 
 The flag is checked on the provider the login is **coming from**, not the one that originally
 recorded the stored email - so a login can still link after you retire the old IdP. The
-administrator-only-by-subject and no-repoint-to-another-user rules above are the backstop if a
+administrator (subject or link only) and no-repoint-to-another-user rules above are the backstop if a
 trusted provider turns out not to deserve it.
+
+## Linking an existing account
+
+Plugin config → **General** tab → **Link Existing Accounts**: pick the Jellyfin user and a saved
+provider, then **Link Account**. The next sign-in through that provider whose username matches
+the account claims it and records its subject. If the IdP sends a different username (for
+example after *Sync display name* renamed the account), enter it as **IdP username**. Only the
+expected name can claim the link (the account's own when blank), and no two pending links at a
+provider may wait for the same one.
+If that provider has already sent a different username for the account, it asks you to confirm
+the name instead of accepting a blank one. It cannot know what a new provider will send, so type
+it when moving a renamed account.
+Use linking to:
+
+- let an **administrator** account that has never signed in with this plugin use SSO, for
+  example after moving from another SSO plugin;
+- let a **local** account use SSO while keeping its password (with *Migrate local users* off);
+- move an account to a different identity (the link replaces the old one, after a confirmation).
+
+An account holds one link, so linking it to a second provider replaces the first. The page also
+asks before a link would move another account's sign-in.
+
+With *Migrate local users* on, a linked account, administrators included, is switched to SSO and
+loses password sign-in at its first SSO login. Keep one administrator on a password in case the
+identity provider is down.
+
+**Remove Link** drops a link made here: the identity that claimed it is denied (no new account is
+created for it), and SSO sign-in to that account stops until you link it again. Linking the
+account to someone else does not restore the removed identity; a link that the same identity
+claims does. A local account keeps its password login. Existing sessions are not ended, but the
+identity provider's back-channel logout can still end them.
+Replacing a link removes the old identity the same way, and deleting the account keeps it denied.
+
+Removed identities are not listed. To restore one, link an account under its IdP username; if the
+account was deleted, create it first. After an identity moves to another account, a logout that
+names only the user (no session id) no longer ends sessions on the old one.
+
+Role mappings apply to linked accounts, but the plugin never demotes the last enabled
+administrator.
+
+Until it is claimed, whoever signs in with the expected username at that provider gets the
+account, so link only when you know who holds the username there.
+
+**Locked out of every admin account?** Stop Jellyfin and edit
+`plugins/configurations/Jellyfin.Plugin.OIDC.UserProviderMap.json`. The file is a JSON array:
+remove any other row for that username and add this one (or create the file with it), then
+start Jellyfin again.
+
+```json
+[
+  { "Username": "admin", "ProviderId": "authentik", "Subject": "", "UserId": "", "AdminLinked": true }
+]
+```
 
 ## Add the login button
 

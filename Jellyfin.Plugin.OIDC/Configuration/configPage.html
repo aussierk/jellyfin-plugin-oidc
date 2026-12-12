@@ -26,7 +26,7 @@
                                 <span data-str="general.migrateLocalUsers">Migrate local users to SSO on first OIDC login</span>
                             </label>
                             <div class="fieldDescription" data-str="general.migrateLocalUsersDesc">
-                                Existing local accounts start signing in via SSO instead of their local password.
+                                Existing local accounts start signing in via SSO instead of their local password. When off, a local account needs an account link (below) before it can use SSO.
                             </div>
                         </div>
                         <div class="checkboxContainer checkboxContainer-withDescription full">
@@ -69,6 +69,32 @@
                         </div>
                         <div class="checkboxContainer full">
                             <label><input type="checkbox" id="linkExistingUsersByEmail" is="emby-checkbox" /> <span data-str="access.linkExistingUsersByEmail">Link Accounts by Verified Email When the Subject Doesn't Match</span></label>
+                        </div>
+                    </div>
+                </fieldset>
+                <fieldset class="verticalSection-extrabottompadding oidc-mb-lg" data-nodirty>
+                    <legend class="sectionTitle oidc-mb-md" data-str="links.legend">Link Existing Accounts</legend>
+                    <p class="fieldDescription" data-str="links.desc">Lets the next SSO sign-in at the chosen provider claim an existing account, matched by the IdP username below or else the account's name. An account holds one link.</p>
+                    <p class="fieldDescription" data-str="links.immediate">Takes effect immediately; there is no need to Save.</p>
+                    <p class="fieldDescription" data-str="links.roles">A linked account gets its role mappings, including administrator.</p>
+                    <p class="fieldDescription" data-str="links.migrationWarning">With "Migrate local users" on, a linked account, administrators included, loses password sign-in at its first SSO login. Keep one administrator on a password in case the identity provider is down.</p>
+                    <div class="oidc-grid">
+                        <div class="selectContainer">
+                            <label for="linkUser" data-str="links.userLabel">Jellyfin User</label>
+                            <select id="linkUser" is="emby-select"></select>
+                        </div>
+                        <div class="selectContainer">
+                            <label for="linkProvider" data-str="links.providerLabel">Saved Provider</label>
+                            <select id="linkProvider" is="emby-select"></select>
+                        </div>
+                        <div class="inputContainer full">
+                            <input id="linkExpectedUsername" type="text" is="emby-input" label="IdP username (optional)" data-str-label="links.expectedLabel" />
+                            <div class="fieldDescription" data-str="links.expectedDesc">Fill this in if the chosen provider sends a different username from the Jellyfin account name, including when moving an account to a new provider.</div>
+                        </div>
+                        <div class="full">
+                            <button type="button" id="btnLinkAccount" is="emby-button" class="oidc-btn-secondary" data-str="links.linkBtn">Link Account</button>
+                            <div id="linkStatus" role="status" class="fieldDescription oidc-mt-sm"></div>
+                            <div id="linkPendingList" class="oidc-mt-sm" aria-live="polite"></div>
                         </div>
                     </div>
                 </fieldset>
