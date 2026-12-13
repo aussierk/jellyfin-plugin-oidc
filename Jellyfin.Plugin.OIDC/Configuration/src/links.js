@@ -34,7 +34,7 @@ function fetchLinks() {
 
 function loadFailed(view, err) {
     console.error('OIDC RBAC: failed to load account links', err);
-    listMessage(view, STRINGS.links.loadFailed);
+    listMessage(view, err && err.status === 503 ? STRINGS.links.mapUnreadable : STRINGS.links.loadFailed);
 }
 
 function whileDisabled(button, work) {

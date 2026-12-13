@@ -20,6 +20,8 @@ namespace Jellyfin.Plugin.OIDC.Api;
 [Authorize(Policy = Policies.RequiresElevation)]
 public class ConfigController : ControllerBase
 {
+    private const string MapUnreadableMessage = "The identity map file can't be read. See the server log.";
+
     private const string DiscoveryFailedMessage =
         "Unable to retrieve a discovery document from the given Issuer URL. Check the URL and try again; see the server log for details.";
 
@@ -92,7 +94,7 @@ public class ConfigController : ControllerBase
     /// Links the admin can remove: unclaimed ones, and those an administrator created.
     [HttpGet("IdentityMap")]
     public ActionResult GetLinks()
-        => Ok(_mapStore.Snapshot()
+        => _mapStore.IsUnreadable ? MapUnreadable() : Ok(_mapStore.Snapshot()
             .Where(UserProviderMapStore.IsRemovableLink)
             .Select(e => new
             {
@@ -110,6 +112,11 @@ public class ConfigController : ControllerBase
     [HttpPost("IdentityMap")]
     public ActionResult CreateLink([FromBody] IdentityLinkRequest request)
     {
+        if (_mapStore.IsUnreadable)
+        {
+            return MapUnreadable();
+        }
+
         var provider = OidcPlugin.CurrentConfig.FindProvider(request.ProviderId);
         if (provider == null)
         {
@@ -128,6 +135,9 @@ public class ConfigController : ControllerBase
         // One lock from the checks to the write, so two requests can't both pass them.
         return _mapStore.Atomically(() => AddLink(request, user, provider, expected));
     }
+
+    private ObjectResult MapUnreadable()
+        => StatusCode(StatusCodes.Status503ServiceUnavailable, MapUnreadableMessage);
 
     private ActionResult AddLink(
         IdentityLinkRequest request, Jellyfin.Database.Implementations.Entities.User user,
@@ -179,6 +189,11 @@ public class ConfigController : ControllerBase
     public ActionResult DeleteLink(
         [FromQuery] string? providerId = null, [FromQuery] string? userId = null, [FromQuery] string? username = null)
     {
+        if (_mapStore.IsUnreadable)
+        {
+            return MapUnreadable();
+        }
+
         // Optional because old rows can have no provider; empty matches only those.
         if (!_mapStore.RemoveLink(providerId ?? string.Empty, userId, username))
         {

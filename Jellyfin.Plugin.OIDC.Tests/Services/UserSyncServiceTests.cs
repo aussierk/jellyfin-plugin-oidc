@@ -1310,4 +1310,26 @@ public class UserSyncServiceTests
         Assert.Equal(user.Id, await second);
         await userManager.Received(1).CreateUserAsync("alice");
     }
+
+    [Fact]
+    public async System.Threading.Tasks.Task SyncUser_UnreadableIdentityMap_IsRefused()
+    {
+        _fixture.SetConfiguration(new PluginConfiguration());
+        var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"oidc-mapstore-{Guid.NewGuid():N}.json");
+        System.IO.File.WriteAllText(path, "[,]");
+        var userManager = Substitute.For<IUserManager>();
+        var store = new UserProviderMapStore(path, NullLogger<UserProviderMapStore>.Instance);
+        var service = new UserSyncService(userManager, null!, null!, store, NullLogger<UserSyncService>.Instance);
+
+        try
+        {
+            await Assert.ThrowsAsync<SsoDeniedException>(
+                () => service.SyncUserAsync("alice", null, "sub-1", null, false, "keycloak"));
+            Assert.Empty(userManager.ReceivedCalls());
+        }
+        finally
+        {
+            System.IO.File.Delete(path);
+        }
+    }
 }

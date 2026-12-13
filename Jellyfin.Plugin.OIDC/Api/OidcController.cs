@@ -536,6 +536,12 @@ public class OidcController : ControllerBase
     private async Task<LogoutFallbackOutcome> RevokeViaMappedUserAsync(
         string providerId, string sub, string? sid, JwtSecurityToken token, OidcProviderConfig provider)
     {
+        // Nothing can be matched, so have the identity provider retry.
+        if (_mapStore.IsUnreadable)
+        {
+            return LogoutFallbackOutcome.Errored;
+        }
+
         var username = ClaimParser.ExtractClaim(token, provider.UsernameClaim);
         var entry = _mapStore.ResolveForLogout(providerId, sub, sid, username);
         if (entry == null)
