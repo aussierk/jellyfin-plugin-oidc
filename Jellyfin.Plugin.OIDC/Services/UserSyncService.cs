@@ -49,8 +49,9 @@ public class UserSyncService
         string? subject,
         string? email,
         bool emailVerified,
-        string providerId)
-        => SyncAsync(username, displayName, subject, email, emailVerified, providerId, onlyUserId: null);
+        string providerId,
+        string[] roles)
+        => SyncAsync(username, displayName, subject, email, emailVerified, providerId, onlyUserId: null, roles);
 
     // With onlyUserId set, any other outcome is refused before anything is written or created.
     private async Task<Guid> SyncAsync(
@@ -60,7 +61,8 @@ public class UserSyncService
         string? email,
         bool emailVerified,
         string providerId,
-        Guid? onlyUserId)
+        Guid? onlyUserId,
+        string[] roles)
     {
         if (_mapStore.IsUnreadable)
         {
@@ -114,6 +116,7 @@ public class UserSyncService
             if (user == null)
             {
                 created = true;
+                _rbacService.RequireRoleMatch(roles, providerId, username);
 
                 // The up-front checks above catch the common cases ('/', '\', control chars, length),
                 // but Jellyfin's own username rules can reject more (and can change between versions).
@@ -174,7 +177,7 @@ public class UserSyncService
         Guid userId, string username, string? displayName, string? subject, string? email, bool emailVerified, string providerId)
         => string.IsNullOrWhiteSpace(subject)
             ? throw Unconfirmed()
-            : SyncAsync(username, displayName, subject, email, emailVerified, providerId, userId);
+            : SyncAsync(username, displayName, subject, email, emailVerified, providerId, userId, roles: []);
 
     private static SsoDeniedException Unconfirmed() => new("Your sign-in could not be confirmed. Sign in again.");
 

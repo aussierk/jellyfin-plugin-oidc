@@ -242,7 +242,7 @@ public class OidcController : ControllerBase
         try
         {
             var userId = await _userSyncService.SyncUserAsync(
-                session.Username, session.DisplayName, session.Subject, session.Email, session.EmailVerified, session.ProviderId).ConfigureAwait(false);
+                session.Username, session.DisplayName, session.Subject, session.Email, session.EmailVerified, session.ProviderId, session.Roles).ConfigureAwait(false);
 
             // RBAC must apply before AuthenticateDirect mints the session token.
             await _userSyncService.ApplyRolesAsync(userId, session.Roles, session.ProviderId).ConfigureAwait(false);
@@ -336,7 +336,7 @@ public class OidcController : ControllerBase
             else
             {
                 userId = await _userSyncService.SyncUserAsync(
-                    session.Username, session.DisplayName, session.Subject, session.Email, session.EmailVerified, session.ProviderId).ConfigureAwait(false);
+                    session.Username, session.DisplayName, session.Subject, session.Email, session.EmailVerified, session.ProviderId, session.Roles).ConfigureAwait(false);
             }
 
             await _userSyncService.ApplyRolesAsync(userId, session.Roles, session.ProviderId).ConfigureAwait(false);

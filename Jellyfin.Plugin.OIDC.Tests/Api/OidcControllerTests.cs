@@ -1704,4 +1704,28 @@ public class OidcControllerTests
         Assert.Equal(500, Assert.IsType<ObjectResult>(result).StatusCode);
         Assert.NotNull(stateManager.PeekAuthorizedSession(token!));
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FirstSignIn_WithNoMatchingRole_CreatesNoAccount(bool quickConnect)
+    {
+        _fixture.SetConfiguration(new PluginConfiguration
+        {
+            AutoCreateUsers = true,
+            Providers = [new OidcProviderConfig { ProviderId = "keycloak", Enabled = true }]
+        });
+        var stateManager = new StateManager(NullLogger<StateManager>.Instance);
+        var token = stateManager.StoreAuthorizedSession(MakeQcSession(username: "newcomer"))!;
+        var userManager = Substitute.For<IUserManager>();
+        var controller = MakeController(stateManager: stateManager, userManager: userManager);
+
+        var result = quickConnect
+            ? await controller.QuickConnectAuthorize(
+                "keycloak", new QuickConnectAuthorizeRequest { Token = token, Code = "123456" })
+            : await controller.Authenticate("keycloak", new AuthenticateRequest { Token = token });
+
+        Assert.Equal(403, Assert.IsType<ContentResult>(result).StatusCode);
+        await userManager.DidNotReceive().CreateUserAsync(Arg.Any<string>());
+    }
 }
