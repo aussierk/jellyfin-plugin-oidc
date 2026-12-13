@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Password sign-in</title>
+<style nonce="__CSP_NONCE__">
+    :root { color-scheme: dark; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: #101010; color: #eee;
+           display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
+    .card { box-sizing: border-box; background: #1c1c1c; padding: 2em; border-radius: 8px;
+            max-width: 360px; width: 90%; box-shadow: 0 4px 24px rgba(0,0,0,.5); }
+    h2 { margin: 0 0 1em; text-align: center; }
+    label { display: block; margin: 0 0 1em; }
+    input { box-sizing: border-box; display: block; width: 100%; margin-top: .3em; padding: .6em;
+            background: #101010; color: #eee; border: 1px solid #444; border-radius: 4px; }
+    button { width: 100%; padding: .8em; border: 0; border-radius: 4px; background: #386d4b; color: #fff;
+             cursor: pointer; }
+    p { min-height: 1.4em; margin: 1em 0 0; color: #e57373; line-height: 1.5; text-align: center; }
+</style>
+</head>
+<body>
+<main class="card">
+    <h2>Password sign-in</h2>
+    <form id="form" method="post">
+        <label>Username <input id="username" autocomplete="username" required autofocus></label>
+        <label>Password <input id="password" type="password" autocomplete="current-password"></label>
+        <button id="submit" type="submit">Sign In</button>
+    </form>
+    <p id="status" role="status"></p>
+    <a id="back">Back to sign-in options</a>
+</main>
+<script type="application/json" id="oidc-data">__DATA_JSON__</script>
+<script nonce="__CSP_NONCE__">
+__SIGN_IN_JS__
+
+(function() {
+    const data = JSON.parse(document.getElementById('oidc-data').textContent);
+    // Served at .../sso/OIDC/LocalLogin; the app root is whatever precedes it (base path included).
+    const appRoot = window.location.origin + window.location.pathname.replace(/sso\/oidc\/locallogin\/?$/i, '');
+    const status = document.getElementById('status');
+    const button = document.getElementById('submit');
+    document.getElementById('back').href = appRoot;
+
+    document.getElementById('form').addEventListener('submit', function(event) {
+        event.preventDefault();
+        button.disabled = true;
+        button.textContent = 'Signing in…';
+        status.textContent = '';
+
+        const deviceId = getDeviceId(data);
+
+        // Jellyfin's own password endpoint: its passwords, lockout and auth providers all apply.
+        fetch(appRoot + 'Users/AuthenticateByName', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'MediaBrowser Client="' + data.appName + '", Device="Password sign-in", DeviceId="' +
+                    deviceId + '", Version="' + data.appVersion + '"'
+            },
+            body: JSON.stringify({
+                Username: document.getElementById('username').value,
+                Pw: document.getElementById('password').value
+            })
+        })
+        .catch(function() {
+            throw new Error('Can\'t reach the server. Check your connection and try again.');
+        })
+        .then(function(r) {
+            if (r.ok) return r.json();
+            if (r.status === 401) throw new Error('Check the username and password.');
+            if (r.status === 403) throw new Error('This account can\'t sign in. Ask your administrator.');
+            throw new Error('The server could not sign you in (error ' + r.status + '). Try again shortly.');
+        })
+        .then(function(auth) {
+            saveCredentials(data, auth, appRoot);
+            window.location.href = appRoot;
+        })
+        .catch(function(err) {
+            status.textContent = err.message;
+            button.textContent = 'Sign In';
+            button.disabled = false;
+        });
+    });
+})();
+</script>
+</body>
+</html>
