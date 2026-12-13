@@ -72,6 +72,10 @@ public sealed class UserProviderMapStore : IHostedService
         _fileExisted = true;
     }
 
+    /// True when the file exists but couldn't be loaded. It is then never written, and SSO is refused,
+    /// because the links and removed identities it holds are unknown.
+    public bool IsUnreadable { get; private set; }
+
     /// <summary>Live row count (for status/observability).</summary>
     public int Count
     {
@@ -660,6 +664,11 @@ public sealed class UserProviderMapStore : IHostedService
             return true; // in-memory test store
         }
 
+        if (IsUnreadable)
+        {
+            return false;
+        }
+
         lock (_fileWriteLock)
         {
             try
@@ -696,23 +705,36 @@ public sealed class UserProviderMapStore : IHostedService
     {
         try
         {
-            if (File.Exists(_path))
+            if (!File.Exists(_path))
             {
-                var list = JsonSerializer.Deserialize<List<UserProviderEntry>>(File.ReadAllText(_path), JsonOpts)
-                    ?? new List<UserProviderEntry>();
+                return (new List<UserProviderEntry>(), false);
+            }
+
+            var list = JsonSerializer.Deserialize<List<UserProviderEntry>>(File.ReadAllText(_path), JsonOpts);
+            if (list != null && !list.Contains(null!))
+            {
                 // A hand-written all-zero id means none; Jellyfin's user lookup throws on it.
                 list.ForEach(e => e.UserId = Guid.TryParse(e.UserId, out var id) && id == Guid.Empty ? string.Empty : e.UserId);
                 return (list, true);
             }
+
+            LogUnreadable(null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            _logger.LogError(
-                ex, "Failed to read the OIDC identity map at {Path}; starting empty - rows self-heal on the next login", _path);
+            LogUnreadable(ex);
         }
 
-        return (new List<UserProviderEntry>(), false);
+        IsUnreadable = true;
+        return (new List<UserProviderEntry>(), true);
     }
+
+    private void LogUnreadable(Exception? ex)
+        => _logger.LogError(
+            ex,
+            "Failed to read the OIDC identity map at {Path}. SSO sign-in is refused until the file is fixed, "
+            + "or deleted to start empty, and Jellyfin is restarted",
+            _path);
 
     private void MigrateFromConfig()
     {

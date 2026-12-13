@@ -546,4 +546,31 @@ public class ConfigControllerTests
         Assert.IsType<Microsoft.AspNetCore.Mvc.NoContentResult>(
             controller.CreateLink(new IdentityLinkRequest { UserId = user.Id, ProviderId = "keycloak", Replace = true }));
     }
+
+    [Fact]
+    public void Links_WithAnUnreadableIdentityMap_AreUnavailable()
+    {
+        var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"oidc-mapstore-{Guid.NewGuid():N}.json");
+        System.IO.File.WriteAllText(path, "[,]");
+        var store = new UserProviderMapStore(
+            path, Microsoft.Extensions.Logging.Abstractions.NullLogger<UserProviderMapStore>.Instance);
+        var controller = MakeController(new MockHttpMessageHandler(HttpStatusCode.OK, string.Empty), store: store);
+
+        try
+        {
+            foreach (var result in new[]
+                     {
+                         controller.GetLinks(),
+                         controller.CreateLink(new IdentityLinkRequest { UserId = Guid.NewGuid() }),
+                         controller.DeleteLink("keycloak", username: "alice")
+                     })
+            {
+                Assert.Equal(503, Assert.IsType<Microsoft.AspNetCore.Mvc.ObjectResult>(result).StatusCode);
+            }
+        }
+        finally
+        {
+            System.IO.File.Delete(path);
+        }
+    }
 }

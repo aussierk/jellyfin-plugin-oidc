@@ -349,6 +349,29 @@ public class UserProviderMapStoreTests : IDisposable
         Assert.Equal(MapBindOutcome.Rebound, bind.Outcome);
     }
 
+    [Theory]
+    [InlineData("[{ \"Username\": \"alice\", \"ProviderId\": \"kc\", \"Subject\": \"s-1\", \"Revoked\": true },]")]
+    [InlineData("[null]")]
+    [InlineData("null")]
+    [InlineData("")]
+    public async System.Threading.Tasks.Task UnreadableFile_IsNeverOverwritten(string content)
+    {
+        File.WriteAllText(_path, content);
+        _fixture.SetConfiguration(new PluginConfiguration { UserProviderMap = [Row("s-9", "legacy")] });
+
+        var store = NewStore();
+        await store.StartAsync(default);
+        store.Upsert(Row("s-2", "bob"));
+        store.Save();
+        await store.StopAsync(default);
+
+        Assert.True(store.IsUnreadable);
+        Assert.Equal(content, File.ReadAllText(_path));
+    }
+
+    [Fact]
+    public void MissingFile_IsNotUnreadable() => Assert.False(NewStore().IsUnreadable);
+
     [Fact]
     public void ResolveForLogout_UsernameFallback_SkipsPendingAndRemovedLinks()
     {

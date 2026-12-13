@@ -310,6 +310,10 @@ account, so link only when you know who holds the username there.
 remove any other row for that username and add this one (or create the file with it), then
 start Jellyfin again.
 
+If the file can't be read (a trailing comma, for example), all SSO sign-ins are refused and the
+file is left untouched; the server log gives the reason. Fix it, or delete it to start with no
+links and no removed identities, and restart Jellyfin.
+
 ```json
 [
   { "Username": "admin", "ProviderId": "authentik", "Subject": "", "UserId": "", "AdminLinked": true }

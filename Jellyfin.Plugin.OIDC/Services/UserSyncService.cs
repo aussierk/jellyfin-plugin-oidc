@@ -62,6 +62,12 @@ public class UserSyncService
         string providerId,
         Guid? onlyUserId)
     {
+        if (_mapStore.IsUnreadable)
+        {
+            throw new SsoDeniedException(
+                "SSO sign-in is unavailable because the server can't read its account links. Contact an administrator.");
+        }
+
         if (string.IsNullOrWhiteSpace(username))
         {
             throw new SsoDeniedException("Username from IdP token is empty.");
