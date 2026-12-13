@@ -107,7 +107,7 @@ Go to the **Role Mappings** tab and create mappings:
 **Example - Standard user:**
 - Role Name: `jellyfin-users`
 - Libraries: select specific libraries
-- Playback, Remote Access, Transcoding: checked
+- Playback, Remote Access, Transcode Audio, Transcode Video: checked
 
 **Example - Kids:**
 - Role Name: `jellyfin-kids`

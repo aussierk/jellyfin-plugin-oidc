@@ -148,6 +148,25 @@ public class RbacServiceTests
             .UpdatePolicyAsync(userId, Arg.Is<UserPolicy>(p => p.EnableMediaPlayback));
     }
 
+    [Fact]
+    public async Task AudioOnlyTranscoding_IsAppliedSeparately()
+    {
+        var userId = Guid.NewGuid();
+        var userManager = Substitute.For<IUserManager>();
+        userManager.GetUserById(userId).Returns(MakeUser());
+        _fixture.SetConfiguration(new PluginConfiguration
+        {
+            RoleMappings = [new RoleMapping { RoleName = "viewers", EnableTranscodeVideo = false }]
+        });
+
+        await MakeService(userManager, Substitute.For<ILibraryManager>())
+            .ApplyRoleMappingsAsync(userId, ["viewers"], "keycloak");
+
+        await userManager.Received(1).UpdatePolicyAsync(
+            userId,
+            Arg.Is<UserPolicy>(p => p.EnableAudioPlaybackTranscoding && !p.EnableVideoPlaybackTranscoding));
+    }
+
     // ── provider filter ────────────────────────────────────────────────────────
 
     [Fact]

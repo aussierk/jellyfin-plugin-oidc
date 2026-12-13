@@ -225,7 +225,26 @@ public class RoleMapping
 
     public bool EnableRemoteAccess { get; set; } = true;
 
-    public bool EnableTranscoding { get; set; } = true;
+    public bool EnableTranscodeAudio { get; set; } = true;
+
+    public bool EnableTranscodeVideo { get; set; } = true;
+
+    /// Read-only upgrade path for the single pre-split setting: applies it to both flags, so a
+    /// role saved with transcoding off stays off. Never written back.
+    public bool? EnableTranscoding
+    {
+        get => null;
+        set
+        {
+            if (value is { } enabled)
+            {
+                EnableTranscodeAudio = enabled;
+                EnableTranscodeVideo = enabled;
+            }
+        }
+    }
+
+    public bool ShouldSerializeEnableTranscoding() => false;
 
     public bool EnableContentDeletion { get; set; }
 
