@@ -573,4 +573,24 @@ public class ConfigControllerTests
             System.IO.File.Delete(path);
         }
     }
+
+    [Fact]
+    public void Links_ThatCannotBeSaved_AreReported()
+    {
+        ConfigureKeycloak();
+        var user = new User("alice", "local", "reset");
+        var userManager = TestUsers.ManagerFor(user);
+        var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"oidc-missing-{Guid.NewGuid():N}", "map.json");
+        var store = new UserProviderMapStore(
+            path, Microsoft.Extensions.Logging.Abstractions.NullLogger<UserProviderMapStore>.Instance);
+        var controller = MakeController(
+            new MockHttpMessageHandler(HttpStatusCode.OK, string.Empty), userManager: userManager, store: store);
+
+        var link = controller.CreateLink(new IdentityLinkRequest { UserId = user.Id, ProviderId = "keycloak" });
+        var unlink = controller.DeleteLink("keycloak", user.Id.ToString());
+
+        Assert.Equal(507, Assert.IsType<Microsoft.AspNetCore.Mvc.ObjectResult>(link).StatusCode);
+        Assert.Equal(507, Assert.IsType<Microsoft.AspNetCore.Mvc.ObjectResult>(unlink).StatusCode);
+        Assert.True(Assert.Single(store.Snapshot()).Revoked);
+    }
 }
