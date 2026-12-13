@@ -132,9 +132,19 @@ public class ConfigController : ControllerBase
 
         var expected = request.ExpectedUsername?.Trim() ?? string.Empty;
 
-        // One lock from the checks to the write, so two requests can't both pass them.
-        return _mapStore.Atomically(() => AddLink(request, user, provider, expected));
+        // One lock from the checks to the change, so two requests can't both pass them.
+        var result = _mapStore.Atomically(() => AddLink(request, user, provider, expected));
+
+        // Saved outside that lock: see SaveNow.
+        return result is NoContentResult ? Saved() : result;
     }
+
+    private ActionResult Saved()
+        => _mapStore.SaveNow()
+            ? NoContent()
+            : StatusCode(
+                StatusCodes.Status507InsufficientStorage,
+                "The change is in effect but couldn't be saved, so a restart would undo it. See the server log.");
 
     private ObjectResult MapUnreadable()
         => StatusCode(StatusCodes.Status503ServiceUnavailable, MapUnreadableMessage);
@@ -204,7 +214,7 @@ public class ConfigController : ControllerBase
             "OIDC audit: decision=admin-unlink actor={Actor} user={User} provider={Provider}",
             User?.Identity?.Name, string.IsNullOrEmpty(userId) ? username : userId, providerId);
 
-        return NoContent();
+        return Saved();
     }
 
     [HttpPost("TestProvider")]

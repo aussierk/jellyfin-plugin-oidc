@@ -78,6 +78,7 @@ var STRINGS = {
     confirmReplace: "{user} already has a link through {provider}. An account holds one link, so it will be replaced and the old one will stop working.",
     confirmMove: "The IdP username {name} currently signs in to {other}. That sign-in will move to {user}, and {other} will lose SSO until linked again.",
     confirmContinue: "Continue?",
+    notSaved: "The change is in effect but couldn't be saved, so a restart would undo it. See the server log.",
     mapUnreadable: "The identity map file can't be read, so SSO sign-in is off. Fix or delete the file (see the server log), then restart Jellyfin.",
     failed: "The account link could not be changed. See the server log for details.",
     nameDiffers: "Check the IdP username filled in below, then press Link Account again. The identity provider last sent:",
@@ -1146,6 +1147,10 @@ function send(view, request, done, onConflict) {
     setStatus(view, "");
     if (onConflict && err && err.status === 409) return onConflict(err);
     if (err && err.status === 428) return suggestName(view, err, JSON.parse(request.data));
+    if (err && err.status === 507) {
+      Dashboard.alert(STRINGS.links.notSaved);
+      return loadLinkList(view);
+    }
     console.error("OIDC RBAC: account link request failed", err);
     Dashboard.alert(err && err.status === 422 ? STRINGS.links.nameTaken : STRINGS.links.failed);
     if (err && err.status === 404) return loadLinkList(view);

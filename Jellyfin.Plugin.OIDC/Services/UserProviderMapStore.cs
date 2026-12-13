@@ -45,10 +45,12 @@ public sealed class UserProviderMapStore : IHostedService
 
     // Serializes the actual disk write below - PruneUser (synchronous), the debounced background
     // flush, and MigrateFromConfig (startup) can all call WriteFile independently of each other and
-    // of _gate. Without this, two overlapping writers race on the same fixed ".tmp" path: whichever's
-    // File.Move loses finds the temp file already gone and the write is silently dropped (logged as
-    // an error). One lock per store instance is enough since they never span multiple files.
+    // of _gate. Without this, two overlapping writers race on the same fixed ".tmp" path, and an older
+    // snapshot could land after a newer one. Taken before _gate, so never write while holding _gate.
     private readonly object _fileWriteLock = new();
+
+    /// Test-only: runs between taking a write's snapshot and writing it.
+    internal Action? SnapshotTaken { get; set; }
 
     public UserProviderMapStore(IApplicationPaths applicationPaths, ILogger<UserProviderMapStore> logger)
         : this(Path.Combine(applicationPaths.PluginConfigurationsPath, FileName), logger)
@@ -543,7 +545,6 @@ public sealed class UserProviderMapStore : IHostedService
     public int PruneUser(Guid userId, string username)
     {
         var id = userId.ToString();
-        List<UserProviderEntry> snapshot;
         int removed;
         lock (_gate)
         {
@@ -559,16 +560,18 @@ public sealed class UserProviderMapStore : IHostedService
             {
                 return 0;
             }
-
-            snapshot = _entries.ToList();
         }
 
-        WriteFile(snapshot);
+        WriteFile();
         return removed;
     }
 
-    /// <summary>Writes the map file now (used by migration and tests; the login path uses <see cref="SaveDebounced"/>).</summary>
-    internal void Save() => WriteFile(SnapshotRaw());
+    /// Writes the map before returning, for changes that must survive a restart. On failure the
+    /// change stays in memory and is written again later. Don't call inside <see cref="Atomically"/>.
+    public bool SaveNow()
+    {
+        return WriteFile();
+    }
 
     private void SaveDebounced()
     {
@@ -611,25 +614,9 @@ public sealed class UserProviderMapStore : IHostedService
             {
                 return;
             }
-
-            _flushPending = false;
         }
 
-        if (!WriteFile(SnapshotRaw()))
-        {
-            lock (_gate)
-            {
-                _flushPending = true;
-            }
-        }
-    }
-
-    private List<UserProviderEntry> SnapshotRaw()
-    {
-        lock (_gate)
-        {
-            return _entries.ToList();
-        }
+        WriteFile();
     }
 
     private UserProviderEntry? Find(Func<UserProviderEntry, bool> predicate)
@@ -656,8 +643,8 @@ public sealed class UserProviderMapStore : IHostedService
         Revoked = e.Revoked,
     };
 
-    /// <summary>Serializes <paramref name="snapshot"/> to disk atomically, outside the map lock. Returns false (logged) on failure.</summary>
-    private bool WriteFile(List<UserProviderEntry> snapshot)
+    /// <summary>Serializes the map to disk atomically, outside the map lock. Returns false (logged) on failure.</summary>
+    private bool WriteFile()
     {
         if (_path is null)
         {
@@ -671,16 +658,37 @@ public sealed class UserProviderMapStore : IHostedService
 
         lock (_fileWriteLock)
         {
+            List<UserProviderEntry> snapshot;
+            lock (_gate)
+            {
+                snapshot = _entries.Select(Copy).ToList();
+                // This write covers everything queued so far; a failure below queues it again.
+                _flushPending = false;
+            }
+
+            SnapshotTaken?.Invoke();
+
             try
             {
                 var tmp = _path + ".tmp";
-                File.WriteAllText(tmp, JsonSerializer.Serialize(snapshot, JsonOpts));
+                // On disk before the rename, or a power cut can leave the map empty or cut off.
+                using (var stream = File.Create(tmp))
+                {
+                    JsonSerializer.Serialize(stream, snapshot, JsonOpts);
+                    stream.Flush(flushToDisk: true);
+                }
+
                 File.Move(tmp, _path, overwrite: true);
                 return true;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
             {
                 _logger.LogError(ex, "Failed to persist the OIDC identity map to {Path}", _path);
+                lock (_gate)
+                {
+                    _flushPending = true;
+                }
+
                 return false;
             }
         }
@@ -749,14 +757,14 @@ public sealed class UserProviderMapStore : IHostedService
             return;
         }
 
-        List<UserProviderEntry> snapshot;
+        int count;
         lock (_gate)
         {
             _entries.AddRange(legacy);
-            snapshot = _entries.ToList();
+            count = _entries.Count;
         }
 
-        if (!WriteFile(snapshot))
+        if (!WriteFile())
         {
             // Leave the config copy in place; retry on the next startup (file still absent).
             lock (_gate)
@@ -777,7 +785,7 @@ public sealed class UserProviderMapStore : IHostedService
             _logger.LogWarning(ex, "Migrated the OIDC identity map but could not rewrite the plugin config to drop the old copy");
         }
 
-        _logger.LogInformation("Migrated {Count} OIDC identity row(s) from the plugin config to {Path}", snapshot.Count, _path);
+        _logger.LogInformation("Migrated {Count} OIDC identity row(s) from the plugin config to {Path}", count, _path);
     }
 }
 

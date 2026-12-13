@@ -353,4 +353,12 @@ describe('index.js default export (full page controller)', () => {
         expect(view.querySelector('#linkPendingList').textContent).toContain(message);
     });
 
+    it('says a change that could not be saved is still in effect', async () => {
+        await openLinks();
+        ApiClient.ajax = vi.fn(() => Promise.reject({ status: 507 }));
+        await linkAccount();
+
+        expect(Dashboard.alert).toHaveBeenCalledWith(expect.stringContaining('in effect'));
+    });
+
 });
