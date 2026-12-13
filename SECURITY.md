@@ -65,6 +65,9 @@ locked out of your own server.
 > ever logs in via the SSO flow. **Do not use this account to log in via SSO** - use it only
 > as a break-glass fallback via the standard Jellyfin login form.
 
+If the web password form is hidden, sign in with that account at `/sso/OIDC/LocalLogin`
+(under your base URL, if you use one).
+
 ### Recovery: re-pinning after an IdP update
 
 If SSO logins start failing after an IdP upgrade:

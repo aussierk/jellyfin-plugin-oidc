@@ -885,6 +885,28 @@ public class OidcControllerTests
         Assert.Contains("http://jellyfin/jellyfin/sso/OIDC/Start/keycloak", System.Text.Json.JsonSerializer.Serialize(ok.Value));
     }
 
+    // ── LocalLogin ─────────────────────────────────────────────────────────────
+
+    [Fact]
+    public void LocalLogin_ServesThePasswordFormWithLockedDownHeaders()
+    {
+        _fixture.SetConfiguration(new PluginConfiguration());
+        var controller = MakeController();
+
+        var page = Assert.IsType<ContentResult>(controller.LocalLogin());
+
+        Assert.Equal("text/html", page.ContentType);
+        Assert.Contains("Users/AuthenticateByName", page.Content);
+        Assert.Contains("function saveCredentials(", page.Content);
+        var headers = controller.HttpContext.Response.Headers;
+        Assert.Equal("no-store", headers["Cache-Control"].ToString());
+        Assert.Equal("DENY", headers["X-Frame-Options"].ToString());
+        var csp = headers["Content-Security-Policy"].ToString();
+        Assert.Contains("form-action 'none'", csp);
+        var nonce = csp.Split("script-src 'nonce-")[1].Split('\'')[0];
+        Assert.Contains($"<script nonce=\"{nonce}\">", page.Content);
+    }
+
     // ── CSRF cookie path ───────────────────────────────────────────────────────
 
     [Theory]
@@ -1163,7 +1185,7 @@ public class OidcControllerTests
         Assert.DoesNotContain("window.location.pathname.replace", html);
         Assert.Contains("new URL('../Auth/' + encodeURIComponent(data.providerId), window.location.href)", html);
         Assert.Contains("new URL('../../../', window.location.href)", html);
-        Assert.Contains("ManualAddress: appRoot.href.slice(0, -1)", html);
+        Assert.Contains("saveCredentials(data, auth, appRoot.href)", html);
         Assert.Contains("window.location.href = appRoot.href", html);
     }
 

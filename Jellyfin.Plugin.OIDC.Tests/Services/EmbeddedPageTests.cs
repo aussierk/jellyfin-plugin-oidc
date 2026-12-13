@@ -10,6 +10,7 @@ public class EmbeddedPageTests
     private static readonly Dictionary<string, string> CallbackValues = new()
     {
         ["__CSP_NONCE__"] = "nonce-xyz",
+        ["__SIGN_IN_JS__"] = EmbeddedPage.Read("SignIn.js"),
         ["__DATA_JSON__"] = "{\"token\":\"tok\",\"providerId\":\"kc\"}"
     };
 
@@ -72,6 +73,7 @@ public class EmbeddedPageTests
         var values = new Dictionary<string, string>
         {
             ["__CSP_NONCE__"] = "realnonce",
+            ["__SIGN_IN_JS__"] = string.Empty,
             ["__DATA_JSON__"] = "{\"token\":\"__CSP_NONCE__\"}"
         };
 

@@ -344,7 +344,8 @@ handy for signing a TV in from your computer. The link is omitted while Quick Co
 **Hide the username/password form** (General tab) hides the web password form and Forgot
 Password (Quick Connect stays) and shows a configurable **Login page heading** - plus an
 optional smaller **Sign-in instructions** line (e.g. TV / Quick Connect guidance) - above the
-SSO button(s). The button block itself carries Jellyfin's `.readOnlyContent` class and the
+SSO button(s). If SSO is unavailable, password sign-in stays reachable at
+`https://jellyfin.example.com/sso/OIDC/LocalLogin` (keep the base URL, if you use one). The button block itself carries Jellyfin's `.readOnlyContent` class and the
 text lines use `.sectionTitle` / `.fieldDescription`, so custom themes style the whole thing
 automatically.
 
