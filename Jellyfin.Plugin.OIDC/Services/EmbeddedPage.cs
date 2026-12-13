@@ -29,7 +29,7 @@ public static class EmbeddedPage
     /// <param name="values">One entry per <c>__PLACEHOLDER__</c> in the template, key including the underscores.</param>
     public static string Render(string fileName, IReadOnlyDictionary<string, string> values)
     {
-        var template = TemplateCache.GetOrAdd(fileName, Load);
+        var template = Read(fileName);
 
         var used = new HashSet<string>(StringComparer.Ordinal);
         var rendered = PlaceholderPattern.Replace(template, match =>
@@ -53,6 +53,9 @@ public static class EmbeddedPage
 
         return rendered;
     }
+
+    /// An embedded file as it ships, e.g. a script shared between pages to fill a slot with.
+    public static string Read(string fileName) => TemplateCache.GetOrAdd(fileName, Load);
 
     private static string Load(string fileName)
     {

@@ -32,6 +32,8 @@
     <EmbeddedResource Include="Configuration\oidcrbac.js" />
     <EmbeddedResource Include="Configuration\CallbackPage.html" />
     <EmbeddedResource Include="Configuration\QuickConnectPage.html" />
+    <EmbeddedResource Include="Configuration\LocalLogin.html" />
+    <EmbeddedResource Include="Configuration\SignIn.js" />
   </ItemGroup>
 
   <ItemGroup>

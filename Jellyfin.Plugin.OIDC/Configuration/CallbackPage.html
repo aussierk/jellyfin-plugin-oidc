@@ -26,6 +26,8 @@
 </main>
 <script type="application/json" id="oidc-data">__DATA_JSON__</script>
 <script nonce="__CSP_NONCE__">
+__SIGN_IN_JS__
+
 (function() {
     const data = JSON.parse(document.getElementById('oidc-data').textContent);
 
@@ -35,8 +37,7 @@
     const authUrl = new URL('../Auth/' + encodeURIComponent(data.providerId), window.location.href);
     const appRoot = new URL('../../../', window.location.href);
 
-    const deviceId = localStorage.getItem(data.deviceIdKey) || crypto.randomUUID();
-    localStorage.setItem(data.deviceIdKey, deviceId);
+    const deviceId = getDeviceId(data);
 
     fetch(authUrl, {
         method: 'POST',
@@ -58,16 +59,7 @@
         });
     })
     .then(function(auth) {
-        var credentials = {
-            Servers: [{
-                Id: auth.ServerId,
-                ManualAddress: appRoot.href.slice(0, -1),
-                AccessToken: auth.AccessToken,
-                UserId: auth.User.Id,
-                DateLastAccessed: Date.now()
-            }]
-        };
-        localStorage.setItem(data.credentialsKey, JSON.stringify(credentials));
+        saveCredentials(data, auth, appRoot.href);
 
         document.getElementById('status').textContent = 'Success! Redirecting...';
         window.location.href = appRoot.href;

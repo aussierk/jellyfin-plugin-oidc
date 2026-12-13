@@ -46,7 +46,7 @@ export var STRINGS = {
         copyHtmlBtn: 'Copy Login Button HTML',
         copyCssBtn: 'Copy Login Button CSS',
         hideManualLogin: 'Hide the Username/Password Form on the Login Page',
-        hideManualLoginDescHtml: 'Hides the local login form and <strong>Forgot Password</strong> link; Quick Connect still works.',
+        hideManualLoginDescHtml: 'Hides the local login form and <strong>Forgot Password</strong> link; Quick Connect still works. Password sign-in stays available at <code>/sso/OIDC/LocalLogin</code> (under your base URL, if you use one).',
         loginSubtitleLabel: 'Login Instructions',
         loginSubtitleHint: '(optional)',
         loginSubtitlePlaceholder: 'e.g. On a TV, choose Use Quick Connect and enter the code',

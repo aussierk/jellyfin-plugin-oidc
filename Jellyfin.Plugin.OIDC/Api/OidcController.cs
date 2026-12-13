@@ -200,20 +200,36 @@ public class OidcController : ControllerBase
                 : StatusCode(outcome.FailureStatusCode, outcome.FailureMessage);
         }
 
-        // Lets the CSP authorize the inline script/styles below without 'unsafe-inline'.
-        var cspNonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
-
-        Response.Headers["X-Frame-Options"] = "DENY";
-        Response.Headers["X-Content-Type-Options"] = "nosniff";
-        // The page body carries the one-time session token - never cache it anywhere.
-        Response.Headers["Cache-Control"] = "no-store";
-        Response.Headers["Content-Security-Policy"] =
-            $"default-src 'none'; script-src 'nonce-{cspNonce}'; style-src 'nonce-{cspNonce}'; connect-src 'self'; frame-ancestors 'none'";
+        var cspNonce = AddPageSecurityHeaders();
 
         return Content(
             outcome.QuickConnect
                 ? BuildQuickConnectHtml(outcome.SessionToken!, providerId, cspNonce)
                 : BuildCallbackHtml(outcome.SessionToken!, providerId, cspNonce),
+            "text/html");
+    }
+
+    /// Password form for when the web login form is hidden (HideManualLogin). It only calls
+    /// Jellyfin's own password endpoint, so it grants nothing the native API doesn't.
+    [HttpGet("LocalLogin")]
+    [RateLimit("oidc-local-login", maxRequests: 20, windowSeconds: 60)]
+    public ActionResult LocalLogin()
+    {
+        var cspNonce = AddPageSecurityHeaders();
+
+        return Content(
+            EmbeddedPage.Render("LocalLogin.html", new Dictionary<string, string>
+            {
+                ["__CSP_NONCE__"] = cspNonce,
+                ["__SIGN_IN_JS__"] = EmbeddedPage.Read("SignIn.js"),
+                ["__DATA_JSON__"] = SerializePageData(new
+                {
+                    deviceIdKey = JellyfinWebDeviceIdStorageKey,
+                    credentialsKey = JellyfinWebCredentialsStorageKey,
+                    appName = JellyfinWebAppName,
+                    appVersion = JellyfinWebAppVersion
+                })
+            }),
             "text/html");
     }
 
@@ -617,6 +633,23 @@ public class OidcController : ControllerBase
             ? new ContentResult { StatusCode = 403, ContentType = "text/plain; charset=utf-8", Content = ex.Message }
             : Forbid();
 
+    /// Headers for the plugin's own pages; returns the nonce that lets their inline script and
+    /// styles run without 'unsafe-inline'.
+    private string AddPageSecurityHeaders()
+    {
+        var cspNonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(16));
+
+        Response.Headers["X-Frame-Options"] = "DENY";
+        Response.Headers["X-Content-Type-Options"] = "nosniff";
+        // Page bodies can carry a one-time session token - never cache them anywhere.
+        Response.Headers["Cache-Control"] = "no-store";
+        Response.Headers["Content-Security-Policy"] =
+            $"default-src 'none'; script-src 'nonce-{cspNonce}'; style-src 'nonce-{cspNonce}'; connect-src 'self'; "
+            + "form-action 'none'; frame-ancestors 'none'";
+
+        return cspNonce;
+    }
+
     private static OidcProviderConfig? GetProvider(string providerId)
         => OidcPlugin.CurrentConfig.FindProvider(providerId) is { Enabled: true } p ? p : null;
 
@@ -828,6 +861,7 @@ public class OidcController : ControllerBase
         => EmbeddedPage.Render("CallbackPage.html", new Dictionary<string, string>
         {
             ["__CSP_NONCE__"] = cspNonce,
+            ["__SIGN_IN_JS__"] = EmbeddedPage.Read("SignIn.js"),
             ["__DATA_JSON__"] = SerializePageData(new
             {
                 token = sessionToken,
