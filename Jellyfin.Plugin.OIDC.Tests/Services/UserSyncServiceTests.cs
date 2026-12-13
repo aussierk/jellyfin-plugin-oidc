@@ -28,6 +28,9 @@ public class UserSyncServiceTests
 
     private UserSyncService MakeService(IUserManager userManager)
     {
+        // These tests are about which account a sign-in gets. Role refusal has its own tests.
+        _fixture.Plugin.Configuration.ManageUserPolicy = false;
+
         var libraryManager = Substitute.For<ILibraryManager>();
         var rbac = new RbacService(
             userManager, libraryManager, Substitute.For<ILocalizationManager>(), NullLogger<RbacService>.Instance);
@@ -64,7 +67,7 @@ public class UserSyncServiceTests
         _fixture.SetConfiguration(new PluginConfiguration { AutoCreateUsers = true });
 
         await Assert.ThrowsAnyAsync<InvalidOperationException>(
-            () => MakeService(Substitute.For<IUserManager>()).SyncUserAsync("", null, null, null, false, "keycloak"));
+            () => MakeService(Substitute.For<IUserManager>()).SyncUserAsync("", null, null, null, false, "keycloak", []));
     }
 
     [Fact]
@@ -73,7 +76,7 @@ public class UserSyncServiceTests
         _fixture.SetConfiguration(new PluginConfiguration { AutoCreateUsers = true });
 
         await Assert.ThrowsAnyAsync<InvalidOperationException>(
-            () => MakeService(Substitute.For<IUserManager>()).SyncUserAsync("   ", null, null, null, false, "keycloak"));
+            () => MakeService(Substitute.For<IUserManager>()).SyncUserAsync("   ", null, null, null, false, "keycloak", []));
     }
 
     [Fact]
@@ -89,7 +92,7 @@ public class UserSyncServiceTests
             UserProviderMap = [new UserProviderEntry { Username = atLimit, ProviderId = "keycloak" }]
         });
 
-        var userId = await MakeService(userManager).SyncUserAsync(atLimit, null, null, null, false, "keycloak");
+        var userId = await MakeService(userManager).SyncUserAsync(atLimit, null, null, null, false, "keycloak", []);
 
         Assert.NotEqual(Guid.Empty, userId);
     }
@@ -101,7 +104,7 @@ public class UserSyncServiceTests
         var overLimit = new string('a', 256);
 
         await Assert.ThrowsAnyAsync<InvalidOperationException>(
-            () => MakeService(Substitute.For<IUserManager>()).SyncUserAsync(overLimit, null, null, null, false, "keycloak"));
+            () => MakeService(Substitute.For<IUserManager>()).SyncUserAsync(overLimit, null, null, null, false, "keycloak", []));
     }
 
     [Fact]
@@ -110,7 +113,7 @@ public class UserSyncServiceTests
         _fixture.SetConfiguration(new PluginConfiguration { AutoCreateUsers = true });
 
         await Assert.ThrowsAnyAsync<InvalidOperationException>(
-            () => MakeService(Substitute.For<IUserManager>()).SyncUserAsync("alice\x00", null, null, null, false, "keycloak"));
+            () => MakeService(Substitute.For<IUserManager>()).SyncUserAsync("alice\x00", null, null, null, false, "keycloak", []));
     }
 
     [Theory]
@@ -124,7 +127,7 @@ public class UserSyncServiceTests
         _fixture.SetConfiguration(new PluginConfiguration { AutoCreateUsers = true });
 
         await Assert.ThrowsAnyAsync<InvalidOperationException>(
-            () => MakeService(Substitute.For<IUserManager>()).SyncUserAsync(username, null, null, null, false, "keycloak"));
+            () => MakeService(Substitute.For<IUserManager>()).SyncUserAsync(username, null, null, null, false, "keycloak", []));
     }
 
     [Fact]
@@ -138,7 +141,7 @@ public class UserSyncServiceTests
         _fixture.SetConfiguration(new PluginConfiguration { AutoCreateUsers = true });
 
         var ex = await Assert.ThrowsAnyAsync<InvalidOperationException>(
-            () => MakeService(userManager).SyncUserAsync("weird.name", null, null, null, false, "keycloak"));
+            () => MakeService(userManager).SyncUserAsync("weird.name", null, null, null, false, "keycloak", []));
         Assert.IsType<ArgumentException>(ex.InnerException);
     }
 
@@ -151,7 +154,7 @@ public class UserSyncServiceTests
         var userManager = TestUsers.ManagerThatCreates(newUser);
         _fixture.SetConfiguration(new PluginConfiguration { AutoCreateUsers = true });
 
-        var userId = await MakeService(userManager).SyncUserAsync("alice", "Alice", null, null, false, "keycloak");
+        var userId = await MakeService(userManager).SyncUserAsync("alice", "Alice", null, null, false, "keycloak", []);
 
         Assert.Equal(newUser.Id, userId);
     }
@@ -163,7 +166,7 @@ public class UserSyncServiceTests
         var userManager = TestUsers.ManagerThatCreates(newUser);
         _fixture.SetConfiguration(new PluginConfiguration { AutoCreateUsers = true });
 
-        await MakeService(userManager).SyncUserAsync("alice", "Alice", null, null, false, "keycloak");
+        await MakeService(userManager).SyncUserAsync("alice", "Alice", null, null, false, "keycloak", []);
 
         Assert.Equal(OidcProviderId, newUser.AuthenticationProviderId);
     }
@@ -175,7 +178,7 @@ public class UserSyncServiceTests
         var config = new PluginConfiguration { AutoCreateUsers = true };
         _fixture.SetConfiguration(config);
 
-        await MakeService(userManager).SyncUserAsync("alice", null, null, null, false, "keycloak");
+        await MakeService(userManager).SyncUserAsync("alice", null, null, null, false, "keycloak", []);
 
         Assert.Contains(config.UserProviderMap,
             e => e.Username == "alice" && e.ProviderId == "keycloak");
@@ -188,7 +191,7 @@ public class UserSyncServiceTests
         _fixture.SetConfiguration(new PluginConfiguration { AutoCreateUsers = false });
 
         await Assert.ThrowsAnyAsync<InvalidOperationException>(
-            () => MakeService(userManager).SyncUserAsync("alice", null, null, null, false, "keycloak"));
+            () => MakeService(userManager).SyncUserAsync("alice", null, null, null, false, "keycloak", []));
     }
 
     // ── existing OIDC user ─────────────────────────────────────────────────────
@@ -205,7 +208,7 @@ public class UserSyncServiceTests
             UserProviderMap = [new UserProviderEntry { Username = "alice", ProviderId = "keycloak" }]
         });
 
-        var userId = await MakeService(userManager).SyncUserAsync("alice", null, null, null, false, "keycloak");
+        var userId = await MakeService(userManager).SyncUserAsync("alice", null, null, null, false, "keycloak", []);
 
         Assert.Equal(user.Id, userId);
     }
@@ -224,7 +227,7 @@ public class UserSyncServiceTests
         });
 
         await Assert.ThrowsAnyAsync<InvalidOperationException>(
-            () => MakeService(userManager).SyncUserAsync("alice", null, null, null, false, "okta"));
+            () => MakeService(userManager).SyncUserAsync("alice", null, null, null, false, "okta", []));
     }
 
     // ── cross-provider account reclaim by verified email ──────────────────────
@@ -251,7 +254,7 @@ public class UserSyncServiceTests
         _fixture.SetConfiguration(config);
 
         var userId = await MakeService(userManager)
-            .SyncUserAsync("alice", null, "new-sub", "alice@example.com", emailVerified: true, "authentik");
+            .SyncUserAsync("alice", null, "new-sub", "alice@example.com", emailVerified: true, "authentik", []);
 
         Assert.Equal(user.Id, userId);
         var row = Assert.Single(config.UserProviderMap);
@@ -281,7 +284,7 @@ public class UserSyncServiceTests
         _fixture.SetConfiguration(config);
 
         var userId = await MakeService(userManager)
-            .SyncUserAsync("alice2", null, "new-sub", "alice@example.com", emailVerified: true, "authentik");
+            .SyncUserAsync("alice2", null, "new-sub", "alice@example.com", emailVerified: true, "authentik", []);
 
         Assert.Equal(user.Id, userId);
         var row = Assert.Single(config.UserProviderMap);
@@ -303,7 +306,7 @@ public class UserSyncServiceTests
         });
 
         await Assert.ThrowsAnyAsync<InvalidOperationException>(() => MakeService(userManager)
-            .SyncUserAsync("alice", null, "new-sub", null, emailVerified: false, "authentik"));
+            .SyncUserAsync("alice", null, "new-sub", null, emailVerified: false, "authentik", []));
     }
 
     // ── same-provider subject mismatch (username collision) ────────────────────
@@ -329,7 +332,7 @@ public class UserSyncServiceTests
         // Same provider, same preferred_username, but a different subject and no verified email
         // to vouch for the caller - must be denied, not silently authenticated as alice.
         await Assert.ThrowsAnyAsync<InvalidOperationException>(() => MakeService(userManager)
-            .SyncUserAsync("alice", null, "attacker-sub", null, emailVerified: false, "keycloak"));
+            .SyncUserAsync("alice", null, "attacker-sub", null, emailVerified: false, "keycloak", []));
     }
 
     [Fact]
@@ -355,7 +358,7 @@ public class UserSyncServiceTests
         _fixture.SetConfiguration(config);
 
         await Assert.ThrowsAnyAsync<InvalidOperationException>(() => MakeService(userManager)
-            .SyncUserAsync("alice", null, "attacker-sub", "attacker@evil.com", emailVerified: true, "keycloak"));
+            .SyncUserAsync("alice", null, "attacker-sub", "attacker@evil.com", emailVerified: true, "keycloak", []));
 
         // Ownership must be untouched - the old bug rewrote Subject/UserId here instead of throwing.
         var row = Assert.Single(config.UserProviderMap);
@@ -387,7 +390,7 @@ public class UserSyncServiceTests
         _fixture.SetConfiguration(config);
 
         var userId = await MakeService(userManager)
-            .SyncUserAsync("alice", null, "new-sub", "alice@example.com", emailVerified: true, "keycloak");
+            .SyncUserAsync("alice", null, "new-sub", "alice@example.com", emailVerified: true, "keycloak", []);
 
         Assert.Equal(user.Id, userId);
         Assert.Equal("new-sub", Assert.Single(config.UserProviderMap).Subject);
@@ -418,7 +421,7 @@ public class UserSyncServiceTests
         _fixture.SetConfiguration(config);
 
         var userId = await MakeService(userManager)
-            .SyncUserAsync("alice2", null, "new-sub", "alice@example.com", emailVerified: true, "authentik");
+            .SyncUserAsync("alice2", null, "new-sub", "alice@example.com", emailVerified: true, "authentik", []);
 
         Assert.NotEqual(user.Id, userId);
         await userManager.Received(1).CreateUserAsync("alice2");
@@ -446,7 +449,7 @@ public class UserSyncServiceTests
         _fixture.SetConfiguration(config);
 
         await Assert.ThrowsAnyAsync<InvalidOperationException>(() => MakeService(userManager)
-            .SyncUserAsync("root", null, "new-sub", "root@example.com", emailVerified: true, "authentik"));
+            .SyncUserAsync("root", null, "new-sub", "root@example.com", emailVerified: true, "authentik", []));
     }
 
     [Fact]
@@ -467,7 +470,7 @@ public class UserSyncServiceTests
 
         // Fresh subject, username "admin" collides with the existing administrator - must not bind.
         await Assert.ThrowsAnyAsync<InvalidOperationException>(() => MakeService(userManager)
-            .SyncUserAsync("admin", null, "attacker-sub", null, emailVerified: false, "keycloak"));
+            .SyncUserAsync("admin", null, "attacker-sub", null, emailVerified: false, "keycloak", []));
     }
 
     [Fact]
@@ -487,7 +490,7 @@ public class UserSyncServiceTests
         });
 
         var userId = await MakeService(userManager)
-            .SyncUserAsync("admin", null, "admin-sub", null, emailVerified: false, "keycloak");
+            .SyncUserAsync("admin", null, "admin-sub", null, emailVerified: false, "keycloak", []);
 
         Assert.Equal(admin.Id, userId);
     }
@@ -513,7 +516,7 @@ public class UserSyncServiceTests
             return user;
         });
 
-        var id = await MakeService(userManager).SyncUserAsync("alice", null, "sub-1", null, false, "keycloak");
+        var id = await MakeService(userManager).SyncUserAsync("alice", null, "sub-1", null, false, "keycloak", []);
 
         Assert.False(landedMidLogin, "the link was removed between two steps of one sign-in");
         Assert.Equal(user.Id, id);
@@ -532,7 +535,7 @@ public class UserSyncServiceTests
         var userManager = SetUpExisting(user, false, link);
 
         var ex = await Assert.ThrowsAsync<SsoDeniedException>(
-            () => MakeService(userManager).SyncUserAsync("alice", null, "sub-1", null, false, "keycloak"));
+            () => MakeService(userManager).SyncUserAsync("alice", null, "sub-1", null, false, "keycloak", []));
 
         Assert.Contains("is not linked to this sign-in", ex.Message);
     }
@@ -575,7 +578,7 @@ public class UserSyncServiceTests
         });
         var userManager = TestUsers.ManagerFor(accounts.Values.ToArray());
 
-        var id = await MakeService(userManager).SyncUserAsync("named", null, "sub-1", "a@x.test", true, "keycloak");
+        var id = await MakeService(userManager).SyncUserAsync("named", null, "sub-1", "a@x.test", true, "keycloak", []);
 
         Assert.Equal(accounts[winner].Id, id);
     }
@@ -607,7 +610,7 @@ public class UserSyncServiceTests
         var userManager = SetUpExisting(
             admin, false, PendingLink(admin, idFormat == null ? string.Empty : admin.Id.ToString(idFormat)));
 
-        var id = await MakeService(userManager).SyncUserAsync("root", null, "sub-1", null, false, "keycloak");
+        var id = await MakeService(userManager).SyncUserAsync("root", null, "sub-1", null, false, "keycloak", []);
 
         Assert.Equal(admin.Id, id);
         Assert.Equal("sub-1", Assert.Single(_fixture.MapStore.Snapshot()).Subject);
@@ -626,7 +629,7 @@ public class UserSyncServiceTests
         });
 
         await Assert.ThrowsAsync<SsoDeniedException>(
-            () => MakeService(userManager).SyncUserAsync("root", null, "stranger", null, false, "keycloak"));
+            () => MakeService(userManager).SyncUserAsync("root", null, "stranger", null, false, "keycloak", []));
 
         Assert.Empty(Assert.Single(_fixture.MapStore.Snapshot()).Subject);
     }
@@ -638,10 +641,10 @@ public class UserSyncServiceTests
         admin.SetPermission(PermissionKind.IsAdministrator, true);
         var userManager = SetUpExisting(admin, false, PendingLink(admin));
         var service = MakeService(userManager);
-        await service.SyncUserAsync("root", null, "sub-1", null, false, "keycloak");
+        await service.SyncUserAsync("root", null, "sub-1", null, false, "keycloak", []);
 
         await Assert.ThrowsAsync<SsoDeniedException>(
-            () => service.SyncUserAsync("root", null, "sub-2", null, false, "keycloak"));
+            () => service.SyncUserAsync("root", null, "sub-2", null, false, "keycloak", []));
     }
 
     [Theory]
@@ -653,8 +656,8 @@ public class UserSyncServiceTests
         var userManager = SetUpExisting(local, migrate, PendingLink(local));
         var service = MakeService(userManager);
 
-        await service.SyncUserAsync("bob", null, "sub-1", null, false, "keycloak");
-        await service.SyncUserAsync("bob", null, "sub-1", null, false, "keycloak");
+        await service.SyncUserAsync("bob", null, "sub-1", null, false, "keycloak", []);
+        await service.SyncUserAsync("bob", null, "sub-1", null, false, "keycloak", []);
 
         Assert.Equal(migrate ? OidcProviderId : LocalProviderId, local.AuthenticationProviderId);
     }
@@ -666,7 +669,7 @@ public class UserSyncServiceTests
         var userManager = SetUpExisting(local, false, PendingLink(local));
 
         await Assert.ThrowsAsync<SsoDeniedException>(
-            () => MakeService(userManager).SyncUserAsync("bob", null, "sub-1", null, false, "other"));
+            () => MakeService(userManager).SyncUserAsync("bob", null, "sub-1", null, false, "other", []));
     }
 
     [Theory]
@@ -681,7 +684,7 @@ public class UserSyncServiceTests
         });
 
         await Assert.ThrowsAsync<SsoDeniedException>(
-            () => MakeService(userManager).SyncUserAsync("bob", null, "intruder", null, false, "keycloak"));
+            () => MakeService(userManager).SyncUserAsync("bob", null, "intruder", null, false, "keycloak", []));
 
         Assert.Equal(LocalProviderId, local.AuthenticationProviderId);
         Assert.Equal("owner", Assert.Single(_fixture.MapStore.Snapshot()).Subject);
@@ -699,7 +702,7 @@ public class UserSyncServiceTests
         });
 
         await Assert.ThrowsAsync<SsoDeniedException>(
-            () => MakeService(userManager).SyncUserAsync("bob", null, "sub-1", null, false, "keycloak"));
+            () => MakeService(userManager).SyncUserAsync("bob", null, "sub-1", null, false, "keycloak", []));
     }
 
     [Fact]
@@ -712,7 +715,7 @@ public class UserSyncServiceTests
             new UserProviderEntry { Username = "alice", ProviderId = "a", Subject = "1", UserId = Guid.NewGuid().ToString() },
             PendingLink(bob));
 
-        var id = await MakeService(userManager).SyncUserAsync("bob", null, "1", null, false, "keycloak");
+        var id = await MakeService(userManager).SyncUserAsync("bob", null, "1", null, false, "keycloak", []);
 
         Assert.Equal(bob.Id, id);
     }
@@ -727,7 +730,7 @@ public class UserSyncServiceTests
             new UserProviderEntry { Username = "Alice Smith", ProviderId = "keycloak", Subject = "s", UserId = Guid.NewGuid().ToString() },
             PendingLink(alice));
 
-        var id = await MakeService(userManager).SyncUserAsync("alice", null, "s", null, false, "keycloak");
+        var id = await MakeService(userManager).SyncUserAsync("alice", null, "s", null, false, "keycloak", []);
 
         Assert.Equal(alice.Id, id);
         Assert.Equal("alice", _fixture.MapStore.FindBySubject("keycloak", "s")!.Username);
@@ -750,8 +753,8 @@ public class UserSyncServiceTests
         _fixture.Plugin.Configuration.AutoCreateUsers = true;
         var service = MakeService(userManager);
 
-        Assert.Equal(john.Id, await service.SyncUserAsync("JDoe", null, "sub-j", null, false, "keycloak"));
-        Assert.Equal(john.Id, await service.SyncUserAsync("JDoe", null, "sub-j", null, false, "keycloak"));
+        Assert.Equal(john.Id, await service.SyncUserAsync("JDoe", null, "sub-j", null, false, "keycloak", []));
+        Assert.Equal(john.Id, await service.SyncUserAsync("JDoe", null, "sub-j", null, false, "keycloak", []));
 
         await userManager.DidNotReceive().CreateUserAsync(Arg.Any<string>());
         var row = Assert.Single(_fixture.MapStore.Snapshot());
@@ -769,7 +772,7 @@ public class UserSyncServiceTests
         var userManager = SetUpExisting(john, migrateLocal, PendingLink(john, expected: "jdoe"));
 
         await Assert.ThrowsAsync<SsoDeniedException>(
-            () => MakeService(userManager).SyncUserAsync("John Doe", null, "stranger", null, false, "keycloak"));
+            () => MakeService(userManager).SyncUserAsync("John Doe", null, "stranger", null, false, "keycloak", []));
 
         Assert.Empty(Assert.Single(_fixture.MapStore.Snapshot()).Subject);
     }
@@ -783,7 +786,7 @@ public class UserSyncServiceTests
         var userManager = SetUpExisting(robert, false, link);
         _fixture.Plugin.Configuration.AutoCreateUsers = true;
 
-        var id = await MakeService(userManager).SyncUserAsync("robert", null, "sub-r", null, false, "keycloak");
+        var id = await MakeService(userManager).SyncUserAsync("robert", null, "sub-r", null, false, "keycloak", []);
 
         Assert.Equal(robert.Id, id);
         Assert.Equal("sub-r", Assert.Single(_fixture.MapStore.Snapshot()).Subject);
@@ -801,7 +804,7 @@ public class UserSyncServiceTests
         var service = MakeService(userManager);
         // Claimed by hand: "jdoe" is not the account name.
         _fixture.MapStore.BindOidcLogin("keycloak", "sub-j", "John Doe", john.Id.ToString(), string.Empty, false, false);
-        Assert.Equal(john.Id, await service.SyncUserAsync("jdoe", null, "sub-j", null, false, "keycloak"));
+        Assert.Equal(john.Id, await service.SyncUserAsync("jdoe", null, "sub-j", null, false, "keycloak", []));
         Assert.True(_fixture.MapStore.RemoveLink("keycloak", john.Id.ToString(), null));
         return (john, userManager, service);
     }
@@ -814,7 +817,7 @@ public class UserSyncServiceTests
         var (_, userManager, service) = await SetUpRemovedLink();
 
         await Assert.ThrowsAsync<SsoDeniedException>(
-            () => service.SyncUserAsync(idpName, null, "sub-j", null, false, "keycloak"));
+            () => service.SyncUserAsync(idpName, null, "sub-j", null, false, "keycloak", []));
 
         await userManager.DidNotReceive().CreateUserAsync(Arg.Any<string>());
     }
@@ -824,10 +827,10 @@ public class UserSyncServiceTests
     {
         var (john, userManager, service) = await SetUpRemovedLink();
         _fixture.MapStore.Upsert(PendingLink(john));
-        Assert.Equal(john.Id, await service.SyncUserAsync("John Doe", null, "sub-other", null, false, "keycloak"));
+        Assert.Equal(john.Id, await service.SyncUserAsync("John Doe", null, "sub-other", null, false, "keycloak", []));
 
         await Assert.ThrowsAsync<SsoDeniedException>(
-            () => service.SyncUserAsync("jdoe", null, "sub-j", null, false, "keycloak"));
+            () => service.SyncUserAsync("jdoe", null, "sub-j", null, false, "keycloak", []));
 
         await userManager.DidNotReceive().CreateUserAsync(Arg.Any<string>());
     }
@@ -838,8 +841,8 @@ public class UserSyncServiceTests
         var (john, _, service) = await SetUpRemovedLink();
         _fixture.MapStore.Upsert(PendingLink(john));
 
-        Assert.Equal(john.Id, await service.SyncUserAsync("John Doe", null, "sub-j", null, false, "keycloak"));
-        Assert.Equal(john.Id, await service.SyncUserAsync("jdoe", null, "sub-j", null, false, "keycloak"));
+        Assert.Equal(john.Id, await service.SyncUserAsync("John Doe", null, "sub-j", null, false, "keycloak", []));
+        Assert.Equal(john.Id, await service.SyncUserAsync("jdoe", null, "sub-j", null, false, "keycloak", []));
     }
 
     [Fact]
@@ -850,9 +853,9 @@ public class UserSyncServiceTests
         _fixture.MapStore.RemoveLink("keycloak", bob.Id.ToString(), null);
 
         await Assert.ThrowsAsync<SsoDeniedException>(
-            () => MakeService(userManager).SyncUserAsync("bob", null, "sub-1", null, false, "keycloak"));
+            () => MakeService(userManager).SyncUserAsync("bob", null, "sub-1", null, false, "keycloak", []));
         await Assert.ThrowsAsync<SsoDeniedException>(
-            () => MakeService(userManager).SyncUserAsync("bob", null, "sub-1", null, false, "other"));
+            () => MakeService(userManager).SyncUserAsync("bob", null, "sub-1", null, false, "other", []));
     }
 
     [Fact]
@@ -878,7 +881,7 @@ public class UserSyncServiceTests
         _fixture.MapStore.RemoveLink("keycloak", carol.Id.ToString(), null);
 
         var ex = await Assert.ThrowsAsync<SsoDeniedException>(
-            () => MakeService(userManager).SyncUserAsync("carol", null, "sub-c", null, false, "keycloak"));
+            () => MakeService(userManager).SyncUserAsync("carol", null, "sub-c", null, false, "keycloak", []));
 
         Assert.Contains("removed", ex.Message);
         Assert.DoesNotContain("different OIDC identity", ex.Message);
@@ -895,7 +898,7 @@ public class UserSyncServiceTests
         _fixture.SetConfiguration(new PluginConfiguration { MigrateLocalUsers = false });
 
         await Assert.ThrowsAnyAsync<InvalidOperationException>(
-            () => MakeService(userManager).SyncUserAsync("alice", null, null, null, false, "keycloak"));
+            () => MakeService(userManager).SyncUserAsync("alice", null, null, null, false, "keycloak", []));
     }
 
     [Fact]
@@ -906,7 +909,7 @@ public class UserSyncServiceTests
         userManager.GetUserByName("alice").Returns(user);
         _fixture.SetConfiguration(new PluginConfiguration { MigrateLocalUsers = true });
 
-        await MakeService(userManager).SyncUserAsync("alice", null, null, null, false, "keycloak");
+        await MakeService(userManager).SyncUserAsync("alice", null, null, null, false, "keycloak", []);
 
         Assert.Equal(OidcProviderId, user.AuthenticationProviderId);
     }
@@ -922,7 +925,7 @@ public class UserSyncServiceTests
         _fixture.SetConfiguration(new PluginConfiguration { AutoCreateUsers = true });
 
         await Assert.ThrowsAnyAsync<InvalidOperationException>(
-            () => MakeService(userManager).SyncUserAsync("alice", null, null, null, false, "keycloak"));
+            () => MakeService(userManager).SyncUserAsync("alice", null, null, null, false, "keycloak", []));
     }
 
     // ── sub-keyed identity (1.1) ───────────────────────────────────────────────
@@ -945,7 +948,7 @@ public class UserSyncServiceTests
         });
 
         // Claim username is "alice" but subject matches the row.
-        var userId = await MakeService(userManager).SyncUserAsync("alice", null, "sub-123", null, false, "keycloak");
+        var userId = await MakeService(userManager).SyncUserAsync("alice", null, "sub-123", null, false, "keycloak", []);
 
         // Resolved the existing account, did not create a new one.
         Assert.Equal(user.Id, userId);
@@ -966,7 +969,7 @@ public class UserSyncServiceTests
         };
         _fixture.SetConfiguration(config);
 
-        await MakeService(userManager).SyncUserAsync("alice", null, "sub-xyz", null, false, "keycloak");
+        await MakeService(userManager).SyncUserAsync("alice", null, "sub-xyz", null, false, "keycloak", []);
 
         // The row self-healed.
         var row = Assert.Single(config.UserProviderMap);
@@ -987,7 +990,7 @@ public class UserSyncServiceTests
             UserProviderMap = [new UserProviderEntry { Username = "alice", ProviderId = "keycloak", Subject = "s", UserId = user.Id.ToString() }]
         });
 
-        await MakeService(userManager).SyncUserAsync("alice", "Alice Anderson", "s", null, false, "keycloak");
+        await MakeService(userManager).SyncUserAsync("alice", "Alice Anderson", "s", null, false, "keycloak", []);
 
         await userManager.DidNotReceive().RenameUser(Arg.Any<Guid>(), Arg.Any<string>(), Arg.Any<string>());
     }
@@ -1008,7 +1011,7 @@ public class UserSyncServiceTests
         _fixture.SetConfiguration(config);
 
         // "Alice (Ops)!" has characters Jellyfin rejects → folded to spaces + collapsed.
-        await MakeService(userManager).SyncUserAsync("alice", "Alice (Ops)!", "s", null, false, "keycloak");
+        await MakeService(userManager).SyncUserAsync("alice", "Alice (Ops)!", "s", null, false, "keycloak", []);
 
         await userManager.Received().RenameUser(user.Id, "alice", "Alice Ops");
         Assert.Equal("Alice Ops", Assert.Single(config.UserProviderMap).Username);
@@ -1034,7 +1037,7 @@ public class UserSyncServiceTests
         });
 
         var userId = await MakeService(userManager)
-            .SyncUserAsync("alice2", null, "new-sub", "ALICE@example.com", emailVerified: true, "keycloak");
+            .SyncUserAsync("alice2", null, "new-sub", "ALICE@example.com", emailVerified: true, "keycloak", []);
 
         Assert.Equal(user.Id, userId);
         await userManager.DidNotReceive().CreateUserAsync(Arg.Any<string>());
@@ -1062,7 +1065,7 @@ public class UserSyncServiceTests
         });
 
         var userId = await MakeService(userManager)
-            .SyncUserAsync("alice2", null, "new-sub", "alice@example.com", emailVerified: true, "keycloak");
+            .SyncUserAsync("alice2", null, "new-sub", "alice@example.com", emailVerified: true, "keycloak", []);
 
         // A brand-new account was created instead of linking to alice's.
         Assert.NotEqual(user.Id, userId);
@@ -1077,7 +1080,7 @@ public class UserSyncServiceTests
         _fixture.SetConfiguration(config);
 
         await MakeService(userManager)
-            .SyncUserAsync("alice", null, "sub-1", "alice@example.com", emailVerified: true, "keycloak");
+            .SyncUserAsync("alice", null, "sub-1", "alice@example.com", emailVerified: true, "keycloak", []);
 
         var row = Assert.Single(config.UserProviderMap);
         Assert.Equal("alice@example.com", row.Email);
@@ -1092,7 +1095,7 @@ public class UserSyncServiceTests
         _fixture.SetConfiguration(config);
 
         await MakeService(userManager)
-            .SyncUserAsync("alice", null, "sub-1", "alice@example.com", emailVerified: false, "keycloak");
+            .SyncUserAsync("alice", null, "sub-1", "alice@example.com", emailVerified: false, "keycloak", []);
 
         var row = Assert.Single(config.UserProviderMap);
         Assert.Equal(string.Empty, row.Email);
@@ -1139,7 +1142,7 @@ public class UserSyncServiceTests
 
         var userManager = SetUpExisting(local, false, rows);
 
-        var id = await MakeService(userManager).SyncUserAsync("alice", null, "sub-1", null, false, "keycloak");
+        var id = await MakeService(userManager).SyncUserAsync("alice", null, "sub-1", null, false, "keycloak", []);
 
         Assert.Equal(local.Id, id);
     }
@@ -1155,7 +1158,7 @@ public class UserSyncServiceTests
         var userManager = SetUpExisting(local, false, OldRow(local), claimed);
 
         var error = await Record.ExceptionAsync(
-            () => MakeService(userManager).SyncUserAsync("alice", null, subject, null, false, "keycloak"));
+            () => MakeService(userManager).SyncUserAsync("alice", null, subject, null, false, "keycloak", []));
 
         Assert.Equal(admitted, error == null);
     }
@@ -1238,7 +1241,7 @@ public class UserSyncServiceTests
         _fixture.SetConfiguration(config);
 
         await Assert.ThrowsAsync<SsoDeniedException>(
-            () => MakeService(userManager).SyncUserAsync("mallory", null, "sub-9", "j@example.com", true, "keycloak"));
+            () => MakeService(userManager).SyncUserAsync("mallory", null, "sub-9", "j@example.com", true, "keycloak", []));
 
         Assert.Empty(_fixture.MapStore.Snapshot()[0].Subject);
     }
@@ -1252,7 +1255,7 @@ public class UserSyncServiceTests
         _fixture.MapStore.Upsert(Bound(mine, "sub-1"));
         _fixture.MapStore.Upsert(PendingLink(old, expected: "alice"));
 
-        var id = await MakeService(userManager).SyncUserAsync("alice", null, "sub-1", null, false, "keycloak");
+        var id = await MakeService(userManager).SyncUserAsync("alice", null, "sub-1", null, false, "keycloak", []);
 
         Assert.Equal(mine.Id, id);
     }
@@ -1265,7 +1268,7 @@ public class UserSyncServiceTests
         _fixture.MapStore.Upsert(PendingLink(old, expected: "alice"));
 
         var ex = await Assert.ThrowsAsync<SsoDeniedException>(
-            () => MakeService(userManager).SyncUserAsync("alice", null, "sub-1", null, false, "keycloak"));
+            () => MakeService(userManager).SyncUserAsync("alice", null, "sub-1", null, false, "keycloak", []));
 
         Assert.Contains("is disabled", ex.Message);
         await userManager.DidNotReceive().CreateUserAsync(Arg.Any<string>());
@@ -1286,7 +1289,7 @@ public class UserSyncServiceTests
         var before = Rows();
 
         await Assert.ThrowsAsync<SsoDeniedException>(
-            () => MakeService(userManager).SyncUserAsync("alice", null, "sub-1", null, false, "keycloak"));
+            () => MakeService(userManager).SyncUserAsync("alice", null, "sub-1", null, false, "keycloak", []));
 
         Assert.Equal(before, Rows());
     }
@@ -1300,8 +1303,8 @@ public class UserSyncServiceTests
         userManager.CreateUserAsync("alice").Returns(created.Task);
         var service = MakeService(userManager);
 
-        var first = service.SyncUserAsync("alice", null, "sub-1", null, false, "keycloak");
-        var second = service.SyncUserAsync("alice", null, "sub-1", null, false, "keycloak");
+        var first = service.SyncUserAsync("alice", null, "sub-1", null, false, "keycloak", []);
+        var second = service.SyncUserAsync("alice", null, "sub-1", null, false, "keycloak", []);
         userManager.GetUserById(user.Id).Returns(user);
         userManager.GetUserByName("alice").Returns(user);
         created.SetResult(user);
@@ -1324,12 +1327,26 @@ public class UserSyncServiceTests
         try
         {
             await Assert.ThrowsAsync<SsoDeniedException>(
-                () => service.SyncUserAsync("alice", null, "sub-1", null, false, "keycloak"));
+                () => service.SyncUserAsync("alice", null, "sub-1", null, false, "keycloak", []));
             Assert.Empty(userManager.ReceivedCalls());
         }
         finally
         {
             System.IO.File.Delete(path);
         }
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task SyncUser_NewAccountWithNoMatchingRole_IsNeverCreated()
+    {
+        _fixture.SetConfiguration(new PluginConfiguration { AutoCreateUsers = true });
+        var userManager = Substitute.For<IUserManager>();
+        var service = MakeService(userManager);
+        _fixture.Plugin.Configuration.ManageUserPolicy = true;
+
+        await Assert.ThrowsAsync<SsoDeniedException>(
+            () => service.SyncUserAsync("newcomer", null, "sub-n", null, false, "keycloak", []));
+
+        await userManager.DidNotReceive().CreateUserAsync(Arg.Any<string>());
     }
 }

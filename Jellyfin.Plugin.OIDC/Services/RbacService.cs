@@ -36,26 +36,21 @@ public class RbacService
         _logger = logger;
     }
 
-    public async Task ApplyRoleMappingsAsync(Guid userId, string[] userRoles, string providerId)
+    /// Refuses roles that <see cref="ApplyRoleMappingsAsync"/> would refuse, so an account can be
+    /// turned away before it is created.
+    public void RequireRoleMatch(string[] userRoles, string providerId, string username)
     {
         var config = OidcPlugin.CurrentConfig;
-
-        var user = _userManager.GetUserById(userId);
-        if (user == null)
+        if (config.ManageUserPolicy)
         {
-            _logger.LogWarning("User {UserId} not found for RBAC application", userId);
-            return;
+            MatchMappings(config, userRoles, providerId, username);
         }
+    }
 
-        // Off: skip policy entirely, including the fail-closed denial below. Admission gate still runs independently.
-        if (!config.ManageUserPolicy)
-        {
-            _logger.LogInformation(
-                "OIDC audit: decision=rbac-skipped provider={Provider} user={User} reason=policy-management-disabled",
-                providerId, user.Username);
-            return;
-        }
-
+    // The fallback role applies when nothing else does; with neither, the sign-in is refused.
+    private List<RoleMapping> MatchMappings(
+        PluginConfiguration config, string[] userRoles, string providerId, string username)
+    {
         var applicableMappings = config.RoleMappings
             .Where(m => string.IsNullOrEmpty(m.ProviderFilter)
                         || string.Equals(m.ProviderFilter, providerId, StringComparison.OrdinalIgnoreCase))
@@ -79,10 +74,35 @@ public class RbacService
         {
             _logger.LogWarning(
                 "OIDC audit: decision=deny provider={Provider} user={User} reason=no-role-match roles=[{Roles}]",
-                providerId, user.Username, string.Join(", ", userRoles));
+                providerId, username, string.Join(", ", userRoles));
             throw new SsoDeniedException(
-                $"No role mapping matched user '{user.Username}'. Configure a matching role or a non-privileged default role.");
+                $"No role mapping matched user '{username}'. Configure a matching role or a non-privileged default role.");
         }
+
+        return matchedMappings;
+    }
+
+    public async Task ApplyRoleMappingsAsync(Guid userId, string[] userRoles, string providerId)
+    {
+        var config = OidcPlugin.CurrentConfig;
+
+        var user = _userManager.GetUserById(userId);
+        if (user == null)
+        {
+            _logger.LogWarning("User {UserId} not found for RBAC application", userId);
+            return;
+        }
+
+        // Off: skip policy entirely, including the fail-closed denial below. Admission gate still runs independently.
+        if (!config.ManageUserPolicy)
+        {
+            _logger.LogInformation(
+                "OIDC audit: decision=rbac-skipped provider={Provider} user={User} reason=policy-management-disabled",
+                providerId, user.Username);
+            return;
+        }
+
+        var matchedMappings = MatchMappings(config, userRoles, providerId, user.Username);
 
         var merged = MergeMappings(matchedMappings);
 
