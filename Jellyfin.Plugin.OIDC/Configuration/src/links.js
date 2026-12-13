@@ -100,6 +100,10 @@ function send(view, request, done, onConflict) {
             setStatus(view, '');
             if (onConflict && err && err.status === 409) return onConflict(err);
             if (err && err.status === 428) return suggestName(view, err, JSON.parse(request.data));
+            if (err && err.status === 507) {
+                Dashboard.alert(STRINGS.links.notSaved);
+                return loadLinkList(view);
+            }
             console.error('OIDC RBAC: account link request failed', err);
             Dashboard.alert(err && err.status === 422 ? STRINGS.links.nameTaken : STRINGS.links.failed);
             // Already gone, for instance removed from another tab.

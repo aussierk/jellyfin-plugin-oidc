@@ -39,7 +39,7 @@ public class UserProviderMapStoreTests : IDisposable
         var store = NewStore();
         store.Upsert(Row("s-1", "alice", "u1"));
         store.Upsert(Row("s-2", "bob", "u2"));
-        store.Save();
+        store.SaveNow();
 
         var reloaded = NewStore().Snapshot();
         Assert.Equal(2, reloaded.Count);
@@ -362,7 +362,7 @@ public class UserProviderMapStoreTests : IDisposable
         var store = NewStore();
         await store.StartAsync(default);
         store.Upsert(Row("s-2", "bob"));
-        store.Save();
+        store.SaveNow();
         await store.StopAsync(default);
 
         Assert.True(store.IsUnreadable);
@@ -392,5 +392,51 @@ public class UserProviderMapStoreTests : IDisposable
         File.WriteAllText(_path, "[{ \"Username\": \"admin\", \"UserId\": \"00000000-0000-0000-0000-000000000000\" }]");
 
         Assert.Empty(Assert.Single(NewStore().Snapshot()).UserId);
+    }
+
+    [Fact]
+    public void SaveNow_PersistsARemovalAtOnce_AndCountSkipsIt()
+    {
+        var store = NewStore();
+        store.Upsert(new UserProviderEntry { Username = "alice", ProviderId = "kc", UserId = "u1", AdminLinked = true });
+        store.RemoveLink("kc", "u1", null);
+
+        Assert.True(store.SaveNow());
+
+        Assert.True(Assert.Single(NewStore().Snapshot()).Revoked);
+        Assert.Equal(0, store.Count);
+    }
+
+    [Fact]
+    public void OverlappingWrites_LeaveTheNewerMapOnDisk()
+    {
+        var store = NewStore();
+        store.Upsert(Row("s-1", "alice", "u1"));
+        using var paused = new System.Threading.ManualResetEventSlim();
+        using var resume = new System.Threading.ManualResetEventSlim();
+        var writes = 0;
+        store.SnapshotTaken = () =>
+        {
+            if (System.Threading.Interlocked.Increment(ref writes) == 1)
+            {
+                paused.Set();
+                resume.Wait(TimeSpan.FromSeconds(5));
+            }
+        };
+
+        var older = new System.Threading.Thread(() => store.SaveNow());
+        older.Start();
+        Assert.True(paused.Wait(TimeSpan.FromSeconds(5)));
+
+        store.Upsert(Row("s-2", "bob", "u2"));
+        var newer = new System.Threading.Thread(() => store.SaveNow());
+        newer.Start();
+        // Long enough to finish if nothing made it wait for the older write.
+        newer.Join(TimeSpan.FromMilliseconds(500));
+        resume.Set();
+        older.Join();
+        newer.Join();
+
+        Assert.Equal(2, NewStore().Count);
     }
 }
