@@ -84,6 +84,7 @@ export var STRINGS = {
         confirmReplace: '{user} already has a link through {provider}. An account holds one link, so it will be replaced and the old one will stop working.',
         confirmMove: 'The IdP username {name} currently signs in to {other}. That sign-in will move to {user}, and {other} will lose SSO until linked again.',
         confirmContinue: 'Continue?',
+        mapUnreadable: "The identity map file can't be read, so SSO sign-in is off. Fix or delete the file (see the server log), then restart Jellyfin.",
         failed: 'The account link could not be changed. See the server log for details.',
         nameDiffers: 'Check the IdP username filled in below, then press Link Account again. The identity provider last sent:',
         nameTaken: 'Another account is already waiting for that username at this provider. Remove that link first.'
