@@ -1,0 +1,15 @@
+    /* Shared by the plugin's sign-in pages; each page adds its own rules after these. */
+    :root { color-scheme: dark; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: #101010; color: #eee;
+           display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
+    .card { box-sizing: border-box; background: #1c1c1c; padding: 2em; border-radius: 8px;
+            max-width: 360px; width: 90%; box-shadow: 0 4px 24px rgba(0,0,0,.5); text-align: center; }
+    h2 { margin: 0 0 .5em; }
+    p { color: #aaa; line-height: 1.5; }
+    input { box-sizing: border-box; display: block; width: 100%; background: #101010; color: #eee;
+            border: 1px solid #444; border-radius: 4px; }
+    button, .button { display: block; box-sizing: border-box; width: 100%; padding: .8em; border: 0;
+                      border-radius: 4px; background: #386d4b; color: #fff; font: inherit;
+                      text-decoration: none; cursor: pointer; }
+    button:disabled { opacity: .7; cursor: default; }
+    [hidden] { display: none; }

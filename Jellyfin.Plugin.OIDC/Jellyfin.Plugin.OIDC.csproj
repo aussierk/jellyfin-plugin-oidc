@@ -36,6 +36,8 @@
     <EmbeddedResource Include="Configuration\QuickConnectPage.html" />
     <EmbeddedResource Include="Configuration\LocalLogin.html" />
     <EmbeddedResource Include="Configuration\SignIn.js" />
+    <EmbeddedResource Include="Configuration\Page.css" />
+    <EmbeddedResource Include="Configuration\SignInError.html" />
   </ItemGroup>
 
   <ItemGroup>

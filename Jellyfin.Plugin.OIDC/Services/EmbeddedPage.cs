@@ -12,8 +12,8 @@ namespace Jellyfin.Plugin.OIDC.Services;
 /// <c>__PLACEHOLDER__</c> slots in a single pass, so a value substituted for one slot can
 /// never be rescanned as another slot. The caller owns encoding - a slot that lands inside a
 /// script literal must be handed a value that is already a valid JS/JSON literal. Every slot
-/// the template declares must be supplied, and every value supplied must be consumed;
-/// a mismatch (typo'd placeholder name, stale key) throws rather than shipping a broken page.
+/// the template declares must be supplied, and every value supplied must be consumed (the shared
+/// <c>__PAGE_CSS__</c> slot fills itself); a mismatch (typo'd placeholder name, stale key) throws rather than shipping a broken page.
 ///
 public static class EmbeddedPage
 {
@@ -34,6 +34,12 @@ public static class EmbeddedPage
         var used = new HashSet<string>(StringComparer.Ordinal);
         var rendered = PlaceholderPattern.Replace(template, match =>
         {
+            // The stylesheet every page shares, so no caller has to pass it.
+            if (match.Value == "__PAGE_CSS__")
+            {
+                return Read("Page.css");
+            }
+
             if (!values.TryGetValue(match.Value, out var replacement))
             {
                 throw new InvalidOperationException(
