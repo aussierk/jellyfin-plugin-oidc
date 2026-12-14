@@ -33,6 +33,14 @@ public class OidcController : ControllerBase
     private const string JellyfinWebAppName = "Jellyfin Web";
     private const string JellyfinWebAppVersion = "12.4.0";
 
+    // The callback's error parameter is anyone's to set, so only these are shown.
+    private static readonly HashSet<string> KnownAuthorizeErrors = new(StringComparer.Ordinal)
+    {
+        "access_denied", "invalid_request", "unauthorized_client", "unsupported_response_type", "invalid_scope",
+        "server_error", "temporarily_unavailable", "login_required", "consent_required", "interaction_required",
+        "account_selection_required"
+    };
+
     private readonly StateManager _stateManager;
     private readonly UserSyncService _userSyncService;
     private readonly UserProviderMapStore _mapStore;
@@ -88,18 +96,18 @@ public class OidcController : ControllerBase
         var provider = GetProvider(providerId);
         if (provider == null)
         {
-            return NotFound($"Provider '{providerId}' not found or disabled");
+            return SignInError(404, $"Provider '{providerId}' not found or disabled");
         }
 
         var (disco, failure) = await _protocol.ResolveAndPinDiscoveryAsync(provider, providerId).ConfigureAwait(false);
         if (failure == DiscoveryPinFailure.PinMismatch)
         {
-            return StatusCode(502, "Identity provider endpoint mismatch detected. Re-run Test Connection in the plugin admin UI.");
+            return SignInError(502, "Identity provider endpoint mismatch detected. Re-run Test Connection in the plugin admin UI.");
         }
 
         if (disco == null)
         {
-            return StatusCode(502, "Failed to contact identity provider");
+            return SignInError(502, "Failed to contact identity provider");
         }
 
         LogDiscoveryPreflightWarnings(disco, provider, providerId);
@@ -123,7 +131,7 @@ public class OidcController : ControllerBase
         var stateKey = _stateManager.StoreState(state);
         if (stateKey == null)
         {
-            return StatusCode(503, "Server is busy. Please try again in a moment.");
+            return SignInError(503, "Server is busy. Please try again in a moment.");
         }
 
         Response.Cookies.Append(
@@ -155,20 +163,23 @@ public class OidcController : ControllerBase
 
     [HttpGet("Callback/{providerId}")]
     [RateLimit("oidc-callback", maxRequests: 10, windowSeconds: 60)]
-    public async Task<ActionResult> Callback(string providerId, [FromQuery] string code, [FromQuery] string state)
+    public async Task<ActionResult> Callback(string providerId, [FromQuery] string? code, [FromQuery] string? state)
     {
         if (string.IsNullOrEmpty(code) || string.IsNullOrEmpty(state))
         {
             var error = HttpContext.Request.Query["error"].FirstOrDefault();
             var errorDesc = HttpContext.Request.Query["error_description"].FirstOrDefault();
             _logger.LogWarning("OIDC callback error: {Error} - {Description}", error, errorDesc);
-            return BadRequest($"Authentication failed: {error ?? "missing code or state"}");
+            var reason = error == null ? "missing code or state"
+                : KnownAuthorizeErrors.Contains(error) ? error
+                : "the identity provider reported an error";
+            return SignInError(400, $"Authentication failed: {reason}");
         }
 
         var oidcState = _stateManager.ConsumeState(state);
         if (oidcState == null)
         {
-            return BadRequest("Invalid or expired authentication state. Please try again.");
+            return SignInError(400, "Invalid or expired authentication state. Please try again.");
         }
 
         var csrfCookieName = BuildCsrfCookieName(state);
@@ -178,26 +189,24 @@ public class OidcController : ControllerBase
         if (!VerifyCsrfToken(csrfCookie, oidcState.CsrfToken))
         {
             _logger.LogWarning("OIDC CSRF cookie missing or mismatched for provider {Provider}", providerId);
-            return BadRequest("Could not verify this browser started the sign-in. Please retry from the same browser/tab.");
+            return SignInError(400, "Could not verify this browser started the sign-in. Please retry from the same browser/tab.");
         }
 
         if (!string.Equals(oidcState.ProviderId, providerId, StringComparison.OrdinalIgnoreCase))
         {
-            return BadRequest("Provider mismatch");
+            return SignInError(400, "Provider mismatch");
         }
 
         var provider = GetProvider(providerId);
         if (provider == null)
         {
-            return NotFound($"Provider '{providerId}' not found");
+            return SignInError(404, $"Provider '{providerId}' not found");
         }
 
         var outcome = await _loginFlow.CompleteCallbackAsync(provider, providerId, oidcState, code).ConfigureAwait(false);
         if (outcome.IsFailure)
         {
-            return outcome.FailureStatusCode == 400
-                ? BadRequest(outcome.FailureMessage)
-                : StatusCode(outcome.FailureStatusCode, outcome.FailureMessage);
+            return SignInError(outcome.FailureStatusCode, outcome.FailureMessage!);
         }
 
         var cspNonce = AddPageSecurityHeaders();
@@ -626,6 +635,20 @@ public class OidcController : ControllerBase
 
         return Ok(providers);
     }
+
+    /// A styled refusal for the addresses a browser opens itself. The POST endpoints keep plain text,
+    /// which the page scripts display.
+    private ContentResult SignInError(int statusCode, string reason)
+        => new()
+        {
+            StatusCode = statusCode,
+            ContentType = "text/html; charset=utf-8",
+            Content = EmbeddedPage.Render("SignInError.html", new Dictionary<string, string>
+            {
+                ["__CSP_NONCE__"] = AddPageSecurityHeaders(),
+                ["__REASON__"] = System.Net.WebUtility.HtmlEncode(reason)
+            })
+        };
 
     // Only our own refusals carry a message meant for the person signing in.
     private ActionResult Denied(InvalidOperationException ex)

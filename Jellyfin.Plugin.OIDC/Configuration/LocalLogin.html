@@ -5,18 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Password sign-in</title>
 <style nonce="__CSP_NONCE__">
-    :root { color-scheme: dark; }
-    body { font-family: system-ui, -apple-system, sans-serif; background: #101010; color: #eee;
-           display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }
-    .card { box-sizing: border-box; background: #1c1c1c; padding: 2em; border-radius: 8px;
-            max-width: 360px; width: 90%; box-shadow: 0 4px 24px rgba(0,0,0,.5); }
-    h2 { margin: 0 0 1em; text-align: center; }
-    label { display: block; margin: 0 0 1em; }
-    input { box-sizing: border-box; display: block; width: 100%; margin-top: .3em; padding: .6em;
-            background: #101010; color: #eee; border: 1px solid #444; border-radius: 4px; }
-    button { width: 100%; padding: .8em; border: 0; border-radius: 4px; background: #386d4b; color: #fff;
-             cursor: pointer; }
-    p { min-height: 1.4em; margin: 1em 0 0; color: #e57373; line-height: 1.5; text-align: center; }
+__PAGE_CSS__
+    h2 { margin-bottom: 1em; }
+    button:disabled { cursor: wait; }
+    label { display: block; margin: 0 0 1em; text-align: left; }
+    input { margin-top: .3em; padding: .6em; }
+    a { display: block; margin-top: .5em; padding: .8em; color: #aaa; }
+    p { min-height: 1.4em; margin: 1em 0 0; color: #e57373; }
 </style>
 </head>
 <body>

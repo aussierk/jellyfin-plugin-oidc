@@ -164,6 +164,27 @@ public class OidcControllerCallbackTests
         Assert.Equal("https://cdn.example/a.png", session!.PictureUrl);
     }
 
+    private static void AssertRefusal(ActionResult result, string reason)
+    {
+        var page = Assert.IsType<ContentResult>(result);
+        Assert.Equal(400, page.StatusCode);
+        Assert.Contains(System.Net.WebUtility.HtmlEncode(reason), page.Content);
+        Assert.Contains("Back to sign-in", page.Content);
+    }
+
+    [Fact]
+    public async Task SignInErrorPage_EncodesRequestText()
+    {
+        var (controller, _) = Build(RoutingHttpMessageHandler.ForFlow(() => "{}", () => "{}", () => "{}"), Provider());
+
+        var page = Assert.IsType<ContentResult>(await controller.Start("<script>x</script>"));
+
+        Assert.StartsWith("text/html", page.ContentType);
+        Assert.DoesNotContain("<script", page.Content);
+        Assert.Contains("&lt;script&gt;", page.Content);
+        Assert.Contains("default-src 'none'", controller.HttpContext.Response.Headers["Content-Security-Policy"].ToString());
+    }
+
     // ── rejections ────────────────────────────────────────────────────────────
 
     [Fact]
@@ -175,7 +196,7 @@ public class OidcControllerCallbackTests
 
         var result = await controller.Callback(ProviderId, code: "", state: stateKey);
 
-        Assert.IsType<BadRequestObjectResult>(result);
+        Assert.Equal(400, Assert.IsType<ContentResult>(result).StatusCode);
     }
 
     [Fact]
@@ -187,10 +208,7 @@ public class OidcControllerCallbackTests
 
         var result = await controller.Callback(ProviderId, "auth-code", stateKey);
 
-        var bad = Assert.IsType<BadRequestObjectResult>(result);
-        Assert.Equal(
-            "Could not verify this browser started the sign-in. Please retry from the same browser/tab.",
-            bad.Value);
+        AssertRefusal(result, "Could not verify this browser started the sign-in. Please retry from the same browser/tab.");
     }
 
     [Fact]
@@ -208,8 +226,7 @@ public class OidcControllerCallbackTests
 
         var result = await controller.Callback(ProviderId, "auth-code", stateKey);
 
-        var bad = Assert.IsType<BadRequestObjectResult>(result);
-        Assert.Equal("Token validation failed: nonce mismatch", bad.Value);
+        AssertRefusal(result, "Token validation failed: nonce mismatch");
     }
 
     [Fact]
@@ -234,8 +251,7 @@ public class OidcControllerCallbackTests
 
         var result = await controller.Callback(ProviderId, "auth-code", stateKey);
 
-        var bad = Assert.IsType<BadRequestObjectResult>(result);
-        Assert.Equal("Token validation failed", bad.Value);
+        AssertRefusal(result, "Token validation failed");
     }
 
     [Fact]
@@ -251,8 +267,7 @@ public class OidcControllerCallbackTests
 
         var result = await controller.Callback(ProviderId, "auth-code", stateKey);
 
-        var bad = Assert.IsType<BadRequestObjectResult>(result);
-        Assert.Equal("Token exchange failed. Check plugin logs for details.", bad.Value);
+        AssertRefusal(result, "Token exchange failed. Check plugin logs for details.");
     }
 
     [Fact]
@@ -269,10 +284,7 @@ public class OidcControllerCallbackTests
 
         var result = await controller.Callback(ProviderId, "auth-code", stateKey);
 
-        var bad = Assert.IsType<BadRequestObjectResult>(result);
-        Assert.Equal(
-            "IdP returned no id_token. Ensure the 'openid' scope is configured for this client.",
-            bad.Value);
+        AssertRefusal(result, "IdP returned no id_token. Ensure the 'openid' scope is configured for this client.");
     }
 
     [Fact]
@@ -292,8 +304,7 @@ public class OidcControllerCallbackTests
 
         var result = await controller.Callback(ProviderId, "auth-code", stateKey);
 
-        var bad = Assert.IsType<BadRequestObjectResult>(result);
-        Assert.Equal("Your account is not permitted to sign in to this server.", bad.Value);
+        AssertRefusal(result, "Your account is not permitted to sign in to this server.");
     }
 
     [Fact]
@@ -318,8 +329,7 @@ public class OidcControllerCallbackTests
 
         var result = await controller.Callback(ProviderId, "auth-code", stateKey);
 
-        var bad = Assert.IsType<BadRequestObjectResult>(result);
-        Assert.Equal("Access token validation failed", bad.Value);
+        AssertRefusal(result, "Access token validation failed");
     }
 
     // ── helpers ───────────────────────────────────────────────────────────────
@@ -391,5 +401,19 @@ public class OidcControllerCallbackTests
         var match = Regex.Match(html, "\"token\":\"([^\"]+)\"");
         Assert.True(match.Success, "callback HTML did not carry a session token");
         return match.Groups[1].Value;
+    }
+
+    // [ApiController] answers 400 for a missing non-nullable parameter before the action runs.
+    [Theory]
+    [InlineData("code")]
+    [InlineData("state")]
+    public void Callback_QueryParametersAreOptional(string name)
+    {
+        var parameter = typeof(OidcController).GetMethod(nameof(OidcController.Callback))!
+            .GetParameters().Single(p => p.Name == name);
+
+        Assert.Equal(
+            System.Reflection.NullabilityState.Nullable,
+            new System.Reflection.NullabilityInfoContext().Create(parameter).ReadState);
     }
 }
