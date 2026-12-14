@@ -84,7 +84,7 @@ jobs:
           fi
           TARGET_ABI=$(jq -r --arg v "$BASE" '.versions[] | select(.version == $v) | .targetAbi' "$META")
           if [ -z "$TARGET_ABI" ] || [ "$TARGET_ABI" = "null" ]; then
-            TARGET_ABI="12.0.0.0"
+            TARGET_ABI="12.4.0.0"
           fi
 
           NEW_ENTRY=$(jq -n \
