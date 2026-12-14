@@ -26,12 +26,12 @@ namespace Jellyfin.Plugin.OIDC.Api;
 public class OidcController : ControllerBase
 {
     // BuildCallbackHtml's inline script writes these jellyfin-web localStorage keys directly; there's
-    // no public "adopt this token" API. Undocumented internals; verified against jellyfin-web 12.0
+    // no public "adopt this token" API. Undocumented internals; verified against jellyfin-web 12.4
     // (this plugin's targetAbi). Re-check both keys and AppVersion on the next Jellyfin bump.
     private const string JellyfinWebDeviceIdStorageKey = "_deviceId2";
     private const string JellyfinWebCredentialsStorageKey = "jellyfin_credentials";
     private const string JellyfinWebAppName = "Jellyfin Web";
-    private const string JellyfinWebAppVersion = "12.0.0";
+    private const string JellyfinWebAppVersion = "12.4.0";
 
     private readonly StateManager _stateManager;
     private readonly UserSyncService _userSyncService;

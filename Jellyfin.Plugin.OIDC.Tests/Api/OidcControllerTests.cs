@@ -1229,7 +1229,7 @@ public class OidcControllerTests
         Assert.Contains("\"_deviceId2\"", html);
         Assert.Contains("\"jellyfin_credentials\"", html);
         Assert.Contains("\"Jellyfin Web\"", html);
-        Assert.Contains("\"12.0.0\"", html);
+        Assert.Contains("\"12.4.0\"", html);
     }
 
     // ── BuildQuickConnectHtml ──────────────────────────────────────────────────
