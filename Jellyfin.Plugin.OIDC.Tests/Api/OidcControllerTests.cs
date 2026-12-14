@@ -1713,6 +1713,21 @@ public class OidcControllerTests
         Assert.Contains("https://custom.server/sso/OIDC/Start/keycloak", System.Text.Json.JsonSerializer.Serialize(ok.Value));
     }
 
+    [Theory]
+    [InlineData("access_denied", "Authentication failed: access_denied")]
+    [InlineData("Call 555-0100", "Authentication failed: the identity provider reported an error")]
+    public async Task Callback_Error_ShowsOnlyKnownCodes(string error, string shown)
+    {
+        _fixture.SetConfiguration(new PluginConfiguration());
+        var controller = MakeController();
+        controller.HttpContext.Request.QueryString = QueryString.Create("error", error);
+
+        var page = Assert.IsType<ContentResult>(await controller.Callback("keycloak", null, null));
+
+        Assert.Contains(shown, page.Content);
+        Assert.DoesNotContain("555-0100", page.Content);
+    }
+
     [Fact]
     public async Task QuickConnectAuthorize_ServerErrorOnRetry_KeepsTheSession()
     {
