@@ -1,5 +1,5 @@
 // The provider card's "Test Connection" round-trip: validates + pins discovery endpoints.
-import { gval, gchk, sval } from './dom.js';
+import { esc, gval, gchk, sval } from './dom.js';
 import { cfg, setDirty } from './state.js';
 import { STRINGS } from './strings.js';
 
@@ -78,12 +78,12 @@ export function testProvider(view, idx) {
             Dashboard.alert({
                 title: STRINGS.testConnection.dialogTitleOk,
                 message:
-                    STRINGS.testConnection.issuerLinePrefix + result.Issuer + '\n' +
-                    STRINGS.testConnection.authorizeLinePrefix + result.AuthorizationEndpoint + '\n' +
-                    STRINGS.testConnection.tokenLinePrefix + result.TokenEndpoint + '\n' +
-                    (result.UserInfoEndpoint ? STRINGS.testConnection.userInfoLinePrefix + result.UserInfoEndpoint + '\n' : '') +
+                    STRINGS.testConnection.issuerLinePrefix + esc(result.Issuer) + '\n' +
+                    STRINGS.testConnection.authorizeLinePrefix + esc(result.AuthorizationEndpoint) + '\n' +
+                    STRINGS.testConnection.tokenLinePrefix + esc(result.TokenEndpoint) + '\n' +
+                    (result.UserInfoEndpoint ? STRINGS.testConnection.userInfoLinePrefix + esc(result.UserInfoEndpoint) + '\n' : '') +
                     (result.UnsupportedRequestedScopes && result.UnsupportedRequestedScopes.length > 0
-                        ? STRINGS.testConnection.scopeWarningBlockPrefix + result.UnsupportedRequestedScopes.join(', ')
+                        ? STRINGS.testConnection.scopeWarningBlockPrefix + esc(result.UnsupportedRequestedScopes.join(', '))
                         : '')
             });
         } else {

@@ -361,4 +361,22 @@ describe('index.js default export (full page controller)', () => {
         expect(Dashboard.alert).toHaveBeenCalledWith(expect.stringContaining('in effect'));
     });
 
+    it('escapes what the provider sent in the Test Connection dialog', async () => {
+        installJellyfinGlobals(makeConfig({
+            Providers: [{ ProviderId: 'keycloak', DisplayName: 'Keycloak', Authority: 'https://idp.test' }]
+        }));
+        ApiClient.ajax = vi.fn(() => Promise.resolve({
+            Success: true, Issuer: 'https://idp.test', TokenEndpoint: '<img src=//evil>'
+        }));
+        initPage(view);
+        view.dispatchEvent(new Event('viewshow'));
+        await flushMicrotasks();
+
+        view.querySelector('[data-action="test-provider"]').click();
+        await flushMicrotasks();
+
+        const message = Dashboard.alert.mock.calls[0][0].message;
+        expect(message).toContain('&lt;img src=//evil&gt;');
+        expect(message).not.toContain('<img');
+    });
 });
