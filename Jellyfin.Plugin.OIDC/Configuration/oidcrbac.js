@@ -1044,7 +1044,7 @@ function testProvider(view, idx) {
       setTestStatus(resultEl, hasScopeWarning ? "warn" : "ok", msg);
       Dashboard.alert({
         title: STRINGS.testConnection.dialogTitleOk,
-        message: STRINGS.testConnection.issuerLinePrefix + result.Issuer + "\n" + STRINGS.testConnection.authorizeLinePrefix + result.AuthorizationEndpoint + "\n" + STRINGS.testConnection.tokenLinePrefix + result.TokenEndpoint + "\n" + (result.UserInfoEndpoint ? STRINGS.testConnection.userInfoLinePrefix + result.UserInfoEndpoint + "\n" : "") + (result.UnsupportedRequestedScopes && result.UnsupportedRequestedScopes.length > 0 ? STRINGS.testConnection.scopeWarningBlockPrefix + result.UnsupportedRequestedScopes.join(", ") : "")
+        message: STRINGS.testConnection.issuerLinePrefix + esc(result.Issuer) + "\n" + STRINGS.testConnection.authorizeLinePrefix + esc(result.AuthorizationEndpoint) + "\n" + STRINGS.testConnection.tokenLinePrefix + esc(result.TokenEndpoint) + "\n" + (result.UserInfoEndpoint ? STRINGS.testConnection.userInfoLinePrefix + esc(result.UserInfoEndpoint) + "\n" : "") + (result.UnsupportedRequestedScopes && result.UnsupportedRequestedScopes.length > 0 ? STRINGS.testConnection.scopeWarningBlockPrefix + esc(result.UnsupportedRequestedScopes.join(", ")) : "")
       });
     } else {
       setTestStatus(resultEl, "error", STRINGS.testConnection.failedPrefix + result.Error);
