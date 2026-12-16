@@ -1337,6 +1337,25 @@ public class UserSyncServiceTests
     }
 
     [Fact]
+    public async System.Threading.Tasks.Task SyncUser_ExistingAccountWithNoMatchingRole_IsNeitherBoundNorMigrated()
+    {
+        var user = MakeLocalUser("alice");
+        var userManager = Substitute.For<IUserManager>();
+        userManager.GetUserByName("alice").Returns(user);
+        _fixture.SetConfiguration(new PluginConfiguration { MigrateLocalUsers = true });
+        var service = MakeService(userManager);
+        _fixture.Plugin.Configuration.ManageUserPolicy = true;
+        var before = Rows();
+
+        await Assert.ThrowsAsync<SsoDeniedException>(
+            () => service.SyncUserAsync("alice", null, "sub-a", null, false, "keycloak", []));
+
+        Assert.NotEqual(OidcProviderId, user.AuthenticationProviderId);
+        Assert.Equal(before, Rows());
+        await userManager.DidNotReceive().UpdateUserAsync(Arg.Any<Jellyfin.Database.Implementations.Entities.User>());
+    }
+
+    [Fact]
     public async System.Threading.Tasks.Task SyncUser_NewAccountWithNoMatchingRole_IsNeverCreated()
     {
         _fixture.SetConfiguration(new PluginConfiguration { AutoCreateUsers = true });

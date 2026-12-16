@@ -111,7 +111,7 @@ public class UserSyncService
             // One lock from the first lookup to the write, so an administrator's change can't land
             // between deciding which account wins and binding it.
             user = _mapStore.Atomically(
-                () => SignInExisting(config, providerId, sub, username, mail, emailVerified, onlyUserId));
+                () => SignInExisting(config, providerId, sub, username, mail, emailVerified, onlyUserId, roles));
 
             if (user == null)
             {
@@ -185,7 +185,7 @@ public class UserSyncService
     /// when a new account should be created. Call inside the map's lock.
     private Jellyfin.Database.Implementations.Entities.User? SignInExisting(
         PluginConfiguration config, string providerId, string sub, string username, string mail, bool emailVerified,
-        Guid? onlyUserId)
+        Guid? onlyUserId, string[] roles)
     {
         // An administrator's pending link outranks whatever this identity resolved to before.
         var claimant = sub.Length > 0
@@ -303,6 +303,13 @@ public class UserSyncService
             throw new SsoDeniedException(
                 $"'{user.Username}' is a local account that is not linked to this sign-in. An administrator "
                 + "can link it on the plugin's configuration page, or enable \"Migrate local users to SSO\".");
+        }
+
+        // Before the account is bound or migrated: a refused sign-in must leave it as it was. A retry
+        // (onlyUserId) carries no roles; the first sign-in already passed this.
+        if (onlyUserId == null)
+        {
+            _rbacService.RequireRoleMatch(roles, providerId, username);
         }
 
         var bind = _mapStore.BindOidcLogin(
