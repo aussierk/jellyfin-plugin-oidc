@@ -227,6 +227,24 @@ public class UserProviderMapStoreTests : IDisposable
         Assert.Empty(_fixture.Plugin.Configuration.UserProviderMap); // old copy cleared
     }
 
+    [Fact]
+    public async Task StartAsync_FailedMigrationWrite_KeepsTheRowsForTheNextWrite()
+    {
+        _fixture.SetConfiguration(new PluginConfiguration { UserProviderMap = [Row("s-1", "alice", "u1")] });
+        Directory.CreateDirectory(_path + ".tmp"); // blocks the write
+        var store = NewStore();
+        await store.StartAsync(CancellationToken.None);
+
+        Assert.False(File.Exists(_path));
+        Assert.Single(_fixture.Plugin.Configuration.UserProviderMap);
+        Assert.NotNull(store.FindBySubject("kc", "s-1"));
+
+        Directory.Delete(_path + ".tmp");
+        await store.StopAsync(CancellationToken.None);
+
+        Assert.Equal("alice", Assert.Single(NewStore().Snapshot()).Username);
+    }
+
     // Stored names go stale when an account is renamed in the Jellyfin dashboard.
 
     [Fact]
