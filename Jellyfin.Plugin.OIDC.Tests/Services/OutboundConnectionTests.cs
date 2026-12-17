@@ -73,6 +73,21 @@ public class OutboundConnectionTests
         listener.Stop();
     }
 
+    [Theory]
+    [InlineData("127.0.0.2")] // nothing listening
+    [InlineData("192.0.2.1")] // unroutable or silent
+    public async Task ConnectAny_FallsBackToTheNextAddress(string deadAddress)
+    {
+        using var listener = Listen(out var port);
+        var accepted = listener.AcceptTcpClientAsync();
+
+        await using var stream = await GuardedHttpClientFactory.ConnectAnyAsync(
+            [IPAddress.Parse(deadAddress), IPAddress.Loopback], port, TimeSpan.FromSeconds(1), default);
+
+        using var client = await accepted;
+        Assert.True(client.Connected);
+    }
+
     [Fact]
     public async Task Discovery_FetchesJwksUriWithTheSameClient()
     {
