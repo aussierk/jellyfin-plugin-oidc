@@ -760,18 +760,14 @@ public sealed class UserProviderMapStore : IHostedService
         int count;
         lock (_gate)
         {
-            _entries.AddRange(legacy);
+            _entries.AddRange(legacy.Select(Copy));
             count = _entries.Count;
         }
 
         if (!WriteFile())
         {
-            // Leave the config copy in place; retry on the next startup (file still absent).
-            lock (_gate)
-            {
-                _entries.Clear();
-            }
-
+            // The rows stay in memory so any later write includes them. With no file, the next startup
+            // migrates again from the config copy.
             return;
         }
 
