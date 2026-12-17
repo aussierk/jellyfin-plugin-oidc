@@ -35,7 +35,7 @@ public static class AuthorityGuard
         return Uri.TryCreate(url, UriKind.Absolute, out var parsed) && IsHttp(uri = parsed);
     }
 
-    private static async Task<(string? BlockReason, IPAddress[] Addresses)> ResolveAndCheckAsync(
+    internal static async Task<(string? BlockReason, IPAddress[] Addresses)> ResolveAndCheckAsync(
         string authority,
         bool allowLoopback,
         bool allowLinkLocal,

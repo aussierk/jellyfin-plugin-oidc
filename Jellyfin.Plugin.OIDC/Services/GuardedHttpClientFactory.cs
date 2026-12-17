@@ -10,12 +10,14 @@ using Jellyfin.Plugin.OIDC.Configuration;
 namespace Jellyfin.Plugin.OIDC.Services;
 
 /// Single entry point for outbound calls to IdP-controlled URLs: every request is SSRF-checked and
-/// pinned to the address that passed, and the guard fails closed.
+/// pinned to the addresses that passed, and the guard fails closed.
 public sealed class GuardedHttpClientFactory
 {
     private const string Unresolved = "Authority did not resolve to a usable address.";
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
-    private static readonly HttpRequestOptionsKey<IPAddress> DirectAddress = new("OidcDirectAddress");
+    // Short enough that a silent address leaves time for the next within RequestTimeout.
+    private static readonly TimeSpan AddressTimeout = TimeSpan.FromSeconds(5);
+    private static readonly HttpRequestOptionsKey<IPAddress[]> DirectAddresses = new("OidcDirectAddresses");
 
     private readonly IWebProxy _proxy;
     private readonly Func<HttpMessageHandler> _transport;
@@ -64,13 +66,34 @@ public sealed class GuardedHttpClientFactory
         AllowAutoRedirect = false,
         Proxy = _proxy,
         UseCookies = false,
-        // Direct requests carry their checked address; proxied ones dial the proxy.
-        ConnectCallback = (context, cancellationToken) => ConnectAsync(
-            context.InitialRequestMessage.Options.TryGetValue(DirectAddress, out var address)
-                ? new IPEndPoint(address, context.DnsEndPoint.Port)
-                : context.DnsEndPoint,
-            cancellationToken)
+        // Direct requests carry their checked addresses; proxied ones dial the proxy.
+        ConnectCallback = (context, cancellationToken) =>
+            context.InitialRequestMessage.Options.TryGetValue(DirectAddresses, out var addresses)
+                ? ConnectAnyAsync(addresses, context.DnsEndPoint.Port, AddressTimeout, cancellationToken)
+                : ConnectAsync(context.DnsEndPoint, cancellationToken)
     };
+
+    /// Tries each address in turn; only the last may use all the time the request has left.
+    internal static async ValueTask<Stream> ConnectAnyAsync(
+        IPAddress[] addresses, int port, TimeSpan addressTimeout, CancellationToken cancellationToken)
+    {
+        for (var i = 0; i < addresses.Length - 1; i++)
+        {
+            using var attempt = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            attempt.CancelAfter(addressTimeout);
+            try
+            {
+                return await ConnectAsync(new IPEndPoint(addresses[i], port), attempt.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is SocketException or OperationCanceledException
+                && !cancellationToken.IsCancellationRequested)
+            {
+                // Try the next one.
+            }
+        }
+
+        return await ConnectAsync(new IPEndPoint(addresses[^1], port), cancellationToken).ConfigureAwait(false);
+    }
 
     private static async ValueTask<Stream> ConnectAsync(EndPoint endPoint, CancellationToken cancellationToken)
     {
@@ -109,16 +132,16 @@ public sealed class GuardedHttpClientFactory
             HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var uri = request.RequestUri!;
-            var (blockReason, address) = await AuthorityGuard.ValidateAndResolveAsync(
+            var (blockReason, addresses) = await AuthorityGuard.ResolveAndCheckAsync(
                 uri.AbsoluteUri, _allowLoopback, _allowLinkLocal, _blockPrivateNetworks).ConfigureAwait(false);
-            if (blockReason != null || address == null)
+            if (blockReason != null || addresses.Length == 0)
             {
                 throw new HttpRequestException(blockReason ?? Unresolved);
             }
 
             if (!_factory.IsProxied(uri))
             {
-                request.Options.Set(DirectAddress, address);
+                request.Options.Set(DirectAddresses, addresses);
             }
 
             return await base.SendAsync(request, cancellationToken).ConfigureAwait(false);
