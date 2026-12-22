@@ -135,6 +135,8 @@ export function renderProviders(view) {
                 STRINGS.provider.clientSecretPlaceholderPrefix + envVarSuggestion(p) + '}') +
             fld(STRINGS.provider.clientSecretFileLabel, 'text', 'prov_secretfile_' + idx, p.ClientSecretFile,
                 STRINGS.provider.clientSecretFilePlaceholder) +
+            chkWithDesc('prov_use_client_secret_post_' + idx, STRINGS.provider.clientSecretPost,
+                STRINGS.provider.clientSecretPostDesc, p.UseClientSecretPost === true) +
             fld(STRINGS.provider.scopesLabel, 'text', 'prov_scopes_' + idx, p.Scopes || 'openid profile email', '') +
             fld(STRINGS.provider.additionalParamsLabel, 'text', 'prov_params_' + idx, p.AdditionalParameters || '', STRINGS.provider.additionalParamsPlaceholder, true) +
             (p.ProviderId
@@ -242,6 +244,7 @@ export function collectProviders(view) {
             ClientId: gval(view, 'prov_clientid_' + idx),
             ClientSecret: gval(view, 'prov_secret_' + idx),
             ClientSecretFile: gval(view, 'prov_secretfile_' + idx),
+            UseClientSecretPost: gchk(view, 'prov_use_client_secret_post_' + idx),
             Scopes: gval(view, 'prov_scopes_' + idx),
             RoleClaim: gval(view, 'prov_roleclaim_' + idx),
             UsernameClaim: gval(view, 'prov_userclaim_' + idx),

@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http;
 using System.Security.Claims;
 using System.Security.Cryptography;
+using System.Threading;
 using System.Threading.Tasks;
 using Duende.IdentityModel.Client;
 using Jellyfin.Plugin.OIDC.Configuration;
@@ -169,8 +170,58 @@ public class OidcProtocolServiceTests
         });
     }
 
+    private sealed class CapturingTokenHandler : HttpMessageHandler
+    {
+        public string? RequestBody { get; private set; }
+
+        public string? AuthorizationScheme { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            RequestBody = await request.Content!.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            AuthorizationScheme = request.Headers.Authorization?.Scheme;
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    "{\"access_token\":\"access\",\"token_type\":\"Bearer\"}",
+                    System.Text.Encoding.UTF8,
+                    "application/json")
+            };
+        }
+    }
+
     private static bool ValidateOrPinEndpoints(OidcProviderConfig provider, DiscoveryDocumentResponse disco)
         => MakeService().ValidateOrPinEndpoints(provider, disco);
+
+    [Theory]
+    [InlineData(false, "Basic")]
+    [InlineData(true, null)]
+    public async Task ExchangeCodeAsync_UsesConfiguredClientSecretAuthenticationMethod(
+        bool useClientSecretPost, string? expectedAuthorizationScheme)
+    {
+        _fixture.SetConfiguration(new PluginConfiguration());
+        const string authority = "https://203.0.113.10";
+        var disco = await MakeDiscoAsync(authority);
+        var handler = new CapturingTokenHandler();
+        var provider = new OidcProviderConfig
+        {
+            ProviderId = "p1",
+            Authority = authority,
+            ClientId = "my-client",
+            ClientSecret = "my-secret",
+            UseClientSecretPost = useClientSecretPost
+        };
+
+        var response = await MakeService(handler).ExchangeCodeAsync(
+            disco, provider, "p1", "auth-code", "https://jellyfin.example/callback", "verifier");
+
+        Assert.NotNull(response);
+        Assert.False(response.IsError);
+        Assert.Equal(expectedAuthorizationScheme, handler.AuthorizationScheme);
+        Assert.Equal(useClientSecretPost, handler.RequestBody!.Contains("client_id=my-client"));
+        Assert.Equal(useClientSecretPost, handler.RequestBody.Contains("client_secret=my-secret"));
+    }
 
     [Fact]
     public async Task ValidateOrPinEndpoints_Unpinned_PinsAllFiveEndpoints()
