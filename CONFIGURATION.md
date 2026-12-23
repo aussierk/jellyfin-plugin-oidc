@@ -375,6 +375,14 @@ The plugin builds the OIDC `redirect_uri` from Jellyfin's published URL via
 field (Admin Dashboard → Networking) and any trusted `X-Forwarded-*` headers from a proxy
 listed under **Known proxies**.
 
+For a request that came through a reverse proxy (it carries `X-Forwarded-*` or `Forwarded` headers),
+a published URL (for example `internal=...` or `external=...`) matching the address the browser used
+is preferred, so **register the callback for each published URL your users reach through the
+proxy**. Direct requests keep Jellyfin's own choice. The address is read from `X-Forwarded-Host` and `X-Forwarded-Proto` when the proxy sends them,
+otherwise from the `Host` header. If neither carries the public address, set **Server Base URL**
+instead. When the proxy terminates TLS, add it to **Known proxies** so `https` is recognised;
+without it a published URL with no port still matches on host alone.
+
 If your IdP rejects the callback with `Invalid redirect_uri` (or you see `127.0.0.1:8096` in
 the URL), pick one of these:
 

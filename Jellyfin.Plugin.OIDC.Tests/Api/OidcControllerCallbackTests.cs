@@ -373,7 +373,7 @@ public class OidcControllerCallbackTests
         var controller = new OidcController(
             stateManager, userSyncService, _fixture.MapStore, Substitute.For<ISessionManager>(),
             Substitute.For<IDeviceManager>(), quickConnect, protocol, loginFlow, appHost,
-            NullLogger<OidcController>.Instance);
+            Fixtures.NetworkConfigs.For(), NullLogger<OidcController>.Instance);
         controller.ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() };
 
         return (controller, stateManager);

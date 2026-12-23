@@ -10,7 +10,9 @@ using Duende.IdentityModel.Client;
 using Jellyfin.Plugin.OIDC.Configuration;
 using Jellyfin.Plugin.OIDC.Services;
 using Jellyfin.Data.Queries;
+using MediaBrowser.Common.Net;
 using MediaBrowser.Controller;
+using MediaBrowser.Controller.Configuration;
 using MediaBrowser.Controller.Devices;
 using MediaBrowser.Controller.QuickConnect;
 using MediaBrowser.Controller.Session;
@@ -50,6 +52,7 @@ public class OidcController : ControllerBase
     private readonly OidcProtocolService _protocol;
     private readonly LoginFlowService _loginFlow;
     private readonly IServerApplicationHost _appHost;
+    private readonly IServerConfigurationManager _serverConfig;
     private readonly ILogger<OidcController> _logger;
 
     public OidcController(
@@ -62,6 +65,7 @@ public class OidcController : ControllerBase
         OidcProtocolService protocol,
         LoginFlowService loginFlow,
         IServerApplicationHost appHost,
+        IServerConfigurationManager serverConfig,
         ILogger<OidcController> logger)
     {
         _stateManager = stateManager;
@@ -73,6 +77,7 @@ public class OidcController : ControllerBase
         _protocol = protocol;
         _loginFlow = loginFlow;
         _appHost = appHost;
+        _serverConfig = serverConfig;
         _logger = logger;
     }
 
@@ -730,8 +735,8 @@ public class OidcController : ControllerBase
     private string BuildRedirectUri(OidcProviderConfig provider)
         => CombineRoute(PublicBaseUrl(), $"sso/OIDC/Callback/{provider.ProviderId}");
 
-    /// The address browsers reach this server at: the ServerBaseUrl override, else Jellyfin's own,
-    /// else the request's. Always http(s).
+    /// The address browsers reach this server at: the ServerBaseUrl override, else, for a proxied
+    /// request, the published URL matching it, else Jellyfin's own, else the request's. Always http(s).
     private string PublicBaseUrl()
     {
         var serverBaseUrl = OidcPlugin.CurrentConfig.ServerBaseUrl;
@@ -746,6 +751,20 @@ public class OidcController : ControllerBase
                 "OIDC: ServerBaseUrl '{ServerBaseUrl}' is not an http(s) URL; "
                 + "falling back to the auto-detected server address.",
                 serverBaseUrl);
+        }
+
+        // Jellyfin picks a published URL by the caller's IP, which behind a proxy is the proxy's. For a
+        // proxied request prefer the published URL matching the address the browser used; a direct
+        // request keeps Jellyfin's own choice.
+        if (PublicAddress.IsProxied(Request.Headers))
+        {
+            var (scheme, host) = PublicAddress.RequestedAddress(Request);
+            var requested = PublicAddress.MatchPublished(
+                _serverConfig.GetNetworkConfiguration().PublishedServerUriBySubnet, scheme, host);
+            if (requested != null)
+            {
+                return requested;
+            }
         }
 
         var detected = _appHost.GetSmartApiUrl(Request);

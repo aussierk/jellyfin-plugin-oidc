@@ -48,7 +48,8 @@ public class OidcControllerTests
         IQuickConnect? quickConnect = null,
         HttpMessageHandler? httpHandler = null,
         Microsoft.Extensions.Logging.ILogger<OidcController>? logger = null,
-        ISessionManager? sessionManager = null)
+        ISessionManager? sessionManager = null,
+        string[]? publishedUris = null)
     {
         stateManager ??= new StateManager(NullLogger<StateManager>.Instance);
         userManager ??= Substitute.For<IUserManager>();
@@ -88,7 +89,7 @@ public class OidcControllerTests
 
         var controller = new OidcController(
             stateManager, userSyncService, _fixture.MapStore, sessionManager, deviceManager, quickConnect,
-            protocol, loginFlow, appHost, logger ?? NullLogger<OidcController>.Instance);
+            protocol, loginFlow, appHost, NetworkConfigs.For(publishedUris ?? []), logger ?? NullLogger<OidcController>.Instance);
 
         controller.ControllerContext = new ControllerContext
         {
@@ -110,6 +111,146 @@ public class OidcControllerTests
         var ok = Assert.IsType<OkObjectResult>(result);
         Assert.Equal("[]", System.Text.Json.JsonSerializer.Serialize(ok.Value));
     }
+
+    [Theory]
+    [InlineData("jf.example.com", "https://jf.example.com/sso/OIDC/Start/kc")]
+    [InlineData("192.168.1.5:8096", "http://192.168.1.5:8096/sso/OIDC/Start/kc")]
+    [InlineData("evil.example", "https://jellyfin.local/sso/OIDC/Start/kc")]
+    public void GetProviders_PublishedUrlMatchingRequestHost_Wins(string host, string expected)
+    {
+        _fixture.SetConfiguration(new PluginConfiguration
+        {
+            Providers = [new OidcProviderConfig { ProviderId = "kc", DisplayName = "KC", Enabled = true }]
+        });
+        var appHost = Substitute.For<IServerApplicationHost>();
+        appHost.GetSmartApiUrl(Arg.Any<HttpRequest>()).Returns("https://jellyfin.local");
+        var controller = MakeController(
+            appHost, publishedUris: ["internal=http://192.168.1.5:8096", "external=https://jf.example.com"]);
+        controller.Request.Scheme = host.StartsWith("192") ? "http" : "https";
+        controller.Request.Host = new HostString(host);
+        controller.Request.Headers["X-Forwarded-For"] = "203.0.113.9";
+
+        var ok = Assert.IsType<OkObjectResult>(controller.GetProviders());
+
+        Assert.Contains(expected, System.Text.Json.JsonSerializer.Serialize(ok.Value));
+    }
+
+    [Fact]
+    public void GetProviders_DirectRequest_KeepsJellyfinsChoice()
+    {
+        _fixture.SetConfiguration(new PluginConfiguration
+        {
+            Providers = [new OidcProviderConfig { ProviderId = "kc", DisplayName = "KC", Enabled = true }]
+        });
+        var appHost = Substitute.For<IServerApplicationHost>();
+        appHost.GetSmartApiUrl(Arg.Any<HttpRequest>()).Returns("https://jellyfin.local");
+        var controller = MakeController(
+            appHost, publishedUris: ["internal=http://192.168.1.5:8096", "external=https://jf.example.com"]);
+        controller.Request.Scheme = "http";
+        controller.Request.Host = new HostString("192.168.1.5:8096");
+
+        var ok = Assert.IsType<OkObjectResult>(controller.GetProviders());
+
+        Assert.Contains("https://jellyfin.local/sso/OIDC/Start/kc", System.Text.Json.JsonSerializer.Serialize(ok.Value));
+    }
+
+    [Theory]
+    [InlineData("X-Forwarded-For")]
+    [InlineData("X-Forwarded-Host")]
+    [InlineData("X-Forwarded-Proto")]
+    [InlineData("Forwarded")]
+    public void IsProxied_ForwardingHeader_True(string header)
+    {
+        var headers = new HeaderDictionary { [header] = "x" };
+
+        Assert.True(PublicAddress.IsProxied(headers));
+        Assert.False(PublicAddress.IsProxied(new HeaderDictionary()));
+    }
+
+    [Fact]
+    public void GetProviders_ServerBaseUrlBeatsMatchingPublishedUrl()
+    {
+        _fixture.SetConfiguration(new PluginConfiguration
+        {
+            ServerBaseUrl = "https://override.example",
+            Providers = [new OidcProviderConfig { ProviderId = "kc", DisplayName = "KC", Enabled = true }]
+        });
+        var controller = MakeController(publishedUris: ["external=https://jf.example.com"]);
+        controller.Request.Scheme = "https";
+        controller.Request.Host = new HostString("jf.example.com");
+        controller.Request.Headers["X-Forwarded-For"] = "203.0.113.9";
+
+        var ok = Assert.IsType<OkObjectResult>(controller.GetProviders());
+
+        Assert.Contains("https://override.example/sso/OIDC/Start/kc", System.Text.Json.JsonSerializer.Serialize(ok.Value));
+    }
+
+    [Theory]
+    [InlineData("https", "jf.example.com", "https://jf.example.com")]
+    [InlineData("http", "jf.example.com", "https://jf.example.com")]         // TLS-terminating proxy
+    [InlineData("http", "jf.example.com:8080", null)]                        // explicit port must match
+    [InlineData("https", "JF.Example.com", "https://jf.example.com")]
+    [InlineData("https", "jf.example.com:443", "https://jf.example.com")]
+    [InlineData("https", "other.example", null)]
+    public void MatchPublished_Cases(string scheme, string host, string? expected)
+    {
+        string?[] entries = [null, "", "garbage", "all=ftp://jf.example.com", "external=https://jf.example.com"];
+
+        Assert.Equal(expected, PublicAddress.MatchPublished(entries, scheme, new HostString(host)));
+    }
+
+    [Theory]
+    [InlineData("10.0.0.0/8=http://10.0.0.5:8096", "http", "10.0.0.5:8096", "http://10.0.0.5:8096")]
+    [InlineData("all=https://jf.example.com/jellyfin", "https", "jf.example.com", "https://jf.example.com/jellyfin")]
+    [InlineData("https://jf.example.com/?x=1", "https", "jf.example.com", "https://jf.example.com")]
+    public void MatchPublished_EntryShapes(string entry, string scheme, string host, string expected)
+        => Assert.Equal(expected, PublicAddress.MatchPublished([entry], scheme, new HostString(host)));
+
+    [Fact]
+    public void MatchPublished_TlsTerminated_PrefersHttps443OverOtherSameHostEntry()
+    {
+        string[] entries = ["internal=http://jf.lan:8096", "external=https://jf.lan"];
+
+        Assert.Equal("https://jf.lan", PublicAddress.MatchPublished(entries, "http", new HostString("jf.lan")));
+        Assert.Null(PublicAddress.MatchPublished(["internal=http://jf.lan:8096"], "http", new HostString("jf.lan")));
+    }
+
+    [Fact]
+    public void MatchPublished_DropsUserInfo()
+        => Assert.Equal(
+            "https://jf.example.com",
+            PublicAddress.MatchPublished(["https://user:pw@jf.example.com"], "https", new HostString("jf.example.com")));
+
+    [Fact]
+    public void MatchPublished_DropsQueryAndTrailingSlash()
+        => Assert.Equal(
+            "https://jf.example.com/jf",
+            PublicAddress.MatchPublished(["https://jf.example.com/jf/?x=1"], "https", new HostString("jf.example.com")));
+
+    [Fact]
+    public void GetProviders_ForwardedHost_IsMatchedInsteadOfUpstreamHost()
+    {
+        _fixture.SetConfiguration(new PluginConfiguration
+        {
+            Providers = [new OidcProviderConfig { ProviderId = "kc", DisplayName = "KC", Enabled = true }]
+        });
+        var appHost = Substitute.For<IServerApplicationHost>();
+        appHost.GetSmartApiUrl(Arg.Any<HttpRequest>()).Returns("http://192.168.1.5:8096");
+        var controller = MakeController(
+            appHost, publishedUris: ["internal=http://192.168.1.5:8096", "external=https://jf.example.com"]);
+        controller.Request.Scheme = "http";
+        controller.Request.Host = new HostString("192.168.1.5:8096");
+        controller.Request.Headers["X-Forwarded-Host"] = "jf.example.com";
+        controller.Request.Headers["X-Forwarded-Proto"] = "https";
+
+        var ok = Assert.IsType<OkObjectResult>(controller.GetProviders());
+
+        Assert.Contains("https://jf.example.com/sso/OIDC/Start/kc", System.Text.Json.JsonSerializer.Serialize(ok.Value));
+    }
+
+    [Fact]
+    public void MatchPublished_NullEntries_NoMatch()
+        => Assert.Null(PublicAddress.MatchPublished(null, "https", new HostString("jf.example.com")));
 
     [Fact]
     public void GetProviders_OneEnabledProvider_StartUrlContainsSmartApiUrl()
